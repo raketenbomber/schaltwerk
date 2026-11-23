@@ -359,7 +359,7 @@ regEl('isrc', ISrc);
 
 // ----- Widerstand -----
 class Resistor extends El {
-  static defaults() { return { R: 1000 }; }
+  static defaults() { return { R: 1000, name: '' }; }
   stamp(s) { s.stampG(this.nodes[0], this.nodes[1], 1 / Math.max(1e-6, +this.p.R)); }
   update() { this.cur = this.vd() / Math.max(1e-6, +this.p.R); }
   draw() {
@@ -372,11 +372,11 @@ class Resistor extends El {
         ctx.lineTo(h, 0); ctx.strokeStyle = g; ctx.lineWidth = 2; ctx.stroke();
       }
     });
-    this.valText(fmtSI(+this.p.R, 'Ω'));
+    this.valText((this.p.name ? this.p.name + '  ' : '') + fmtSI(+this.p.R, 'Ω'));
   }
   info() { return [['R', fmtSI(+this.p.R, 'Ω')], ['U', fmtSI(this.vd(), 'V')], ['I', fmtSI(this.cur, 'A')], ['P', fmtSI(this.cur * this.vd(), 'W')]]; }
 }
-Resistor.title = 'Widerstand'; Resistor.props = [{ k: 'R', l: 'Widerstand', u: 'Ω' }];
+Resistor.title = 'Widerstand'; Resistor.namePrefix = 'R'; Resistor.props = [{ k: 'R', l: 'Widerstand', u: 'Ω' }, { k: 'name', l: 'Bezeichnung (z. B. R1)', t: 'text' }];
 regEl('resistor', Resistor);
 
 // ----- Kondensator / Spule -----

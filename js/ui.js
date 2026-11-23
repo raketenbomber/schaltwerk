@@ -310,7 +310,7 @@
   // ---------- Bearbeitungsfunktionen ----------
   function addEl(e) {
     const C = e.constructor;
-    if (C.namePrefix && e.p.name !== undefined && ['coil', 'mcu', 'plc', 'relay', 'contactor', 'timerrelay', 'pushno', 'pushnc', 'estop', 'motor'].includes(e.type)) {
+    if (C.namePrefix && e.p.name !== undefined && ['coil', 'mcu', 'plc', 'relay', 'contactor', 'timerrelay', 'pushno', 'pushnc', 'estop', 'motor', 'resistor'].includes(e.type)) {
       const pre = e.type === 'coil' && e.p.mode !== 'std' ? 'KT' : C.namePrefix;
       let n = 0;
       for (const o of sim.els) { const m = String(o.p.name || '').match(new RegExp('^' + pre + '(\\d+)$')); if (m) n = Math.max(n, +m[1]); }
@@ -701,6 +701,7 @@
     if (k === 'r') { if (sh) { if (selection.size && !lock) { pushUndo(); for (const el of selection) { el.rotate(); el.rotate(); el.rotate(); } changed(); } } else rotateSel(); }
     else if (k === 'f') flipSel();
     else if (k === 'w') setTool('wire');
+    else if (k === 'g') eqDlg();
     else if (k === 'p') setTool('pen');
     else if (k === 'x') setTool('eraser');
     else if (k === 'v' || k === 's') setTool('select');
@@ -725,6 +726,7 @@
       if (one && hit.type === 'plc') items.push(S(hit.p.run ? 'SPS stoppen' : 'SPS starten (RUN)', '', () => { pushUndo(); hit.p.run = !hit.p.run; changed(); showInfo(true); }));
       if (one && hit.click && !C.momentary) items.push(S('Umschalten', 'Klick', () => { hit.click(); sim.matrixDirty = true; changed(); }));
       if (items.length) items.push('-');
+      if ([...selection].filter(e => e.type === 'resistor').length >= 2) items.push(S('📐 Ersatzwiderstand berechnen', 'G', eqDlg), '-');
       items.push(S('Ausschneiden', 'Strg+X', () => copySel(true)), S('Kopieren', 'Strg+C', () => copySel(false)), S('Duplizieren', 'Strg+D', () => { copySel(false); paste(); }), S('Löschen', 'Entf', deleteSel), '-');
       if (hit.kind !== 'text') items.push(S('Drehen (90° rechts)', 'R', rotateSel), S('Drehen (90° links)', 'Shift+R', () => { pushUndo(); for (const el of selection) { el.rotate(); el.rotate(); el.rotate(); } changed(); }), S('Spiegeln', 'F', flipSel));
       items.push(S('In den Vordergrund', 'Strg+]', () => order(true)), S('In den Hintergrund', 'Strg+[', () => order(false)));
@@ -809,7 +811,9 @@
     const box = $('#info');
     if (selection.size > 1) {
       box.classList.remove('hidden');
-      box.innerHTML = `<h4>${selection.size} Bauteile ausgewählt</h4><div class="btns"><button data-a="rot">⟳ Drehen</button><button data-a="copy">Kopieren</button><button data-a="dup">Duplizieren</button><button data-a="del">🗑 Löschen</button></div>`;
+      const rs = [...selection].filter(e => e.type === 'resistor');
+      const eq = rs.length >= 2 ? `<div id="eqBox" class="fdata">${eqBoxHTML()}</div>` : '';
+      box.innerHTML = `<h4>${selection.size} Bauteile ausgewählt</h4>${eq}<div class="btns">${rs.length >= 2 ? '<button data-a="eq">📐 Rechenweg</button>' : ''}<button data-a="rot">⟳ Drehen</button><button data-a="copy">Kopieren</button><button data-a="dup">Duplizieren</button><button data-a="del">🗑 Löschen</button></div>`;
       infoEl = null; bindInfo(null); return;
     }
     if (!el) { box.classList.add('hidden'); infoEl = null; return; }
@@ -844,6 +848,7 @@
       else if (a === 'copy') copySel(false);
       else if (a === 'dup') { copySel(false); paste(); }
       else if (a === 'edit') openProps(el);
+      else if (a === 'eq') eqDlg();
       else if (a === 'code') openCode(el);
       else if (a === 'run') { pushUndo(); el.p.run = !el.p.run; changed(); showInfo(true); }
       else if (a === 'click') { el.click(); sim.matrixDirty = true; changed(); }
@@ -855,7 +860,16 @@
       r.oninput = () => { if (!snapTaken) { pushUndo(); snapTaken = true; } el.setPos ? el.setPos(+r.value) : (el.p[el.constructor.adjust] = +r.value); sim.matrixDirty = true; markDirty(); refreshInfo(); };
     }
   }
+  function eqBoxHTML() {
+    const rs = [...selection].filter(e => e.type === 'resistor');
+    if (rs.length < 2) return '';
+    const r = calcEquiv(rs);
+    return r.ok ? `<div class="sec">Ersatzwiderstand (${rs.length} Widerstände)</div><div class="eqline">R<sub>ges</sub> = ${exprHTML(r)}</div><div class="eqres">= ${esc(fmtSI(r.Req, 'Ω', 4))}</div>${r.U > 1e-9 ? `<div class="eqsmall">U = ${esc(fmtSI(r.U, 'V'))} → I<sub>ges</sub> = ${esc(fmtSI(r.I, 'A'))}</div>` : ''}`
+      : `<div class="sec">Ersatzwiderstand</div><div class="eqsmall">${esc(r.msg)}</div>`;
+  }
   function refreshInfo() {
+    const eb = $('#eqBox');
+    if (eb) { const h = eqBoxHTML(); if (eb._h !== h) { eb.innerHTML = h; eb._h = h; } }
     const tab = $('#infoTab');
     if (!tab || !infoEl) return;
     const h = fullData(infoEl);
@@ -883,6 +897,7 @@
     let info = [];
     try { info = el.info(); } catch (e) { }
     if (info.length) h += '<div class="sec">Betriebswerte (aktuell)</div>' + rowsHTML(info);
+    if (el.type === 'resistor') h += ohmHTML(el);
     // Messwerte
     const mv = el._mv && el._mv.res, mi = el._mi && el._mi.res, mp = el._mp && el._mp.res;
     if (mv && !el.isGround && !C.ownMeas) {
@@ -917,6 +932,57 @@
     }
     return h;
   }
+  // ---------- Gleichungen: ohmsches Gesetz & Ersatzwiderstand ----------
+  const sub = n => esc(n).replace(/^R(.+)$/, 'R<sub>$1</sub>');
+  const fr = (a, b) => `<span class="fr"><span>${a}</span><span>${b}</span></span>`;
+  const om = v => esc(fmtSI(v, 'Ω', 4));
+  function ohmHTML(el) {
+    const R0 = +el.p.R, U = el.vd(), I = el.cur, n = sub(el.p.name || 'R');
+    return '<div class="sec">Formeln (ohmsches Gesetz)</div>' +
+      `<div class="eqf">U = ${n} · I = ${om(R0)} · ${esc(fmtSI(I, 'A'))} = <b>${esc(fmtSI(U, 'V'))}</b></div>` +
+      `<div class="eqf">I = ${fr('U', n)} = ${fr(esc(fmtSI(U, 'V')), om(R0))} = <b>${esc(fmtSI(I, 'A'))}</b></div>` +
+      `<div class="eqf">P = U · I = I² · ${n} = <b>${esc(fmtSI(U * I, 'W'))}</b></div>`;
+  }
+  function calcEquiv(els) {
+    const before = els.map(e => e.p.name);
+    const r = equivResistance(sim, els);
+    if (els.some((e, i) => e.p.name !== before[i])) { changed(); }
+    return r;
+  }
+  function exprNode(ex, top) {
+    if (ex.t === 'R') return sub(ex.name);
+    const s = ex.items.map(x => exprNode(x, false)).join(ex.t === 'ser' ? ' + ' : ' ∥ ');
+    return top ? s : '(' + s + ')';
+  }
+  function exprHTML(r) { return r.sp ? exprNode(r.ex, true) : (r.names.map(sub).join(', ') + ' <span class="eqsmall">(Brücke – Knotenanalyse)</span>'); }
+  function eqDlg() {
+    const rs = [...selection].filter(e => e.type === 'resistor');
+    if (rs.length < 1) return toast('Erst Widerstände auswählen (Rahmen ziehen oder Strg+Klick)');
+    const r = calcEquiv(rs);
+    let h = '<div class="eqdlg">';
+    h += `<div class="eqrules"><div><b>Reihenschaltung:</b> R<sub>ges</sub> = R<sub>1</sub> + R<sub>2</sub> + … + R<sub>n</sub></div>
+<div><b>Parallelschaltung:</b> ${fr('1', 'R<sub>ges</sub>')} = ${fr('1', 'R<sub>1</sub>')} + ${fr('1', 'R<sub>2</sub>')} + … &nbsp;·&nbsp; zwei Widerstände: R<sub>ges</sub> = ${fr('R<sub>1</sub> · R<sub>2</sub>', 'R<sub>1</sub> + R<sub>2</sub>')}</div></div>`;
+    if (!r.ok) { h += `<p class="eqwarn">${esc(r.msg)}</p>`; }
+    else {
+      h += '<h4>Gegebene Widerstände</h4><div class="eqgiven">' + rs.map(e => `<span>${sub(e.p.name)} = ${om(+e.p.R)}</span>`).join('') + '</div>';
+      if (r.steps.length) h += '<h4>Rechenweg</h4>';
+      r.steps.forEach((st, i) => {
+        const nm = sub(st.name), its = st.items, names = its.map(x => sub(x.name)), vals = its.map(x => om(x.val));
+        h += `<div class="eqstep"><div class="eqst">Schritt ${i + 1} – ${st.t === 'ser' ? 'Reihenschaltung' : 'Parallelschaltung'} von ${names.join(st.t === 'ser' ? ', ' : ', ')}</div>`;
+        if (st.t === 'ser') h += `<div class="eqf">${nm} = ${names.join(' + ')} = ${vals.join(' + ')} = <b>${om(st.val)}</b></div>`;
+        else if (its.length === 2) h += `<div class="eqf">${nm} = ${names.join(' ∥ ')} = ${fr(names.join(' · '), names.join(' + '))} = ${fr(vals.join(' · '), vals.join(' + '))} = <b>${om(st.val)}</b></div>`;
+        else h += `<div class="eqf">${fr('1', nm)} = ${names.map(n => fr('1', n)).join(' + ')} = ${vals.map(v => fr('1', v)).join(' + ')} = ${fr('1', om(st.val))}</div><div class="eqf">⇒ ${nm} = <b>${om(st.val)}</b></div>`;
+        h += '</div>';
+      });
+      if (!r.sp) h += `<p class="eqwarn">Die übrigen Widerstände bilden keine reine Reihen- oder Parallelschaltung (z. B. eine Brückenschaltung). Der Ersatzwiderstand wurde deshalb mit der Knotenanalyse (Kirchhoff) berechnet.</p>`;
+      h += `<div class="eqtotal"><div>R<sub>ges</sub> = ${exprHTML(r)}</div><div class="big">R<sub>ges</sub> = ${om(r.Req)}</div></div>`;
+      if (r.U > 1e-9) h += `<h4>Mit der Spannung aus der Simulation</h4><div class="eqf">U<sub>ges</sub> = ${esc(fmtSI(r.U, 'V'))} (zwischen den Anschlusspunkten)</div><div class="eqf">I<sub>ges</sub> = ${fr('U<sub>ges</sub>', 'R<sub>ges</sub>')} = ${fr(esc(fmtSI(r.U, 'V')), om(r.Req))} = <b>${esc(fmtSI(r.I, 'A'))}</b></div><div class="eqf">P<sub>ges</sub> = U<sub>ges</sub> · I<sub>ges</sub> = <b>${esc(fmtSI(r.U * r.I, 'W'))}</b></div>`;
+      if (r.notes.length) h += '<h4>Hinweise</h4><ul>' + r.notes.map(n => `<li>${esc(n)}</li>`).join('') + '</ul>';
+    }
+    h += '</div>';
+    openDlg({ title: 'Ersatzwiderstand – Reihen- und Parallelschaltung', body: h, wide: false, buttons: [{ label: 'Schließen', pri: true }] });
+  }
+
   let hoverT = 0;
   function placeHover(sx, sy) {
     const hb = $('#hoverBox');
@@ -1207,6 +1273,7 @@
         S('Duplizieren', 'Strg+D', () => { copySel(false); paste(); }), S('Löschen', 'Entf', deleteSel), '-',
         S('Drehen', 'R / Shift+R', rotateSel), S('Spiegeln / Richtung tauschen', 'F', flipSel), S('Alles auswählen', 'Strg+A', selectAll), '-',
         S('In den Vordergrund', 'Strg+]', () => order(true)), S('In den Hintergrund', 'Strg+[', () => order(false)), '-',
+        S('📐 Ersatzwiderstand berechnen (Auswahl)', 'G', eqDlg), '-',
         S('Stift', 'P', () => setTool('pen')), S('Radierer', 'X', () => setTool('eraser')), S('Alle Zeichnungen löschen', '', clearInk)];
       case 'sim': return [
         S(running ? 'Anhalten' : 'Starten', 'Leertaste / F5', () => toggleRun()), S('Zurücksetzen', 'Shift+F5', resetSim), '-',
@@ -1283,6 +1350,7 @@
     else if (ex.console || sim.els.some(e => e.type === 'mcu')) openBottom('console');
     else if (!scope.chs.length) closeBottom();
     setTimeout(fitView, 80);
+    if (ex.select) { sim.els.filter(e => e.type === ex.select).forEach(e => selection.add(e)); showInfo(true); }
     toggleRun(true);
     setURL(location.pathname + location.search);
   }
@@ -1413,6 +1481,7 @@
 <h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss. Die Geschwindigkeit der Punkte stellst du mit dem Regler ⋯ oben ein (ganz links = stehend, Mitte = normal, rechts = ×10).</li>
 <li>Maus über ein Bauteil halten → Datenbox mit Kennwerten, aktuellen Werten, Messwerten (Mittelwert, Effektivwert, Spitze-Spitze, Frequenz) und Potentialen aller Anschlüsse. Auf dem Handy: Bauteil antippen.</li>
 <li>Messtechnik-Palette: Multimeter (V⎓, V~, A⎓, A~, Ω, Durchgang), Volt-/Amperemeter, Wattmeter (P, S, cos φ), Frequenzzähler und Oszi-Tastköpfe CH1–CH4 (erscheinen automatisch auf dem Oszilloskop).</li>
+<li><b>Ersatzwiderstand:</b> mehrere Widerstände auswählen (Rahmen ziehen, Strg+Klick) → Infofeld zeigt R<sub>ges</sub> als Formel, „📐 Rechenweg“ bzw. Taste <kbd>G</kbd> zeigt alle Schritte für Reihen- und Parallelschaltungen.</li>
 <li>„∿ U“ / „∿ I“ im Infofeld legt ein beliebiges Bauteil aufs Oszilloskop (bis zu 4 Kanäle). Die Legende zeigt Vss, Mittelwert, Effektivwert und Frequenz.</li></ul>
 <h4>Teilen</h4><ul><li>„🔗 Teilen“ erzeugt einen Link, der die ganze Schaltung enthält. Zusätzlich: Datei speichern (.json), Text-Export, Falstad-Import.</li>
 <li>Deine Schaltung wird automatisch im Browser zwischengespeichert.</li></ul></div>`],
@@ -1457,7 +1526,7 @@
       rows('Datei', [['Alt+N', 'Neue Schaltung'], ['Strg+O', 'Datei öffnen'], ['Strg+S', 'Speichern (.json)'], ['Strg+Shift+S', 'Als Bild (PNG) speichern'], ['Strg+L', 'Link zum Teilen'], ['Strg+E', 'Als Text exportieren'], ['Strg+I', 'Importieren (Text / Falstad)']]) +
       rows('Bearbeiten', [['Strg+Z', 'Rückgängig'], ['Strg+Y / Strg+Shift+Z', 'Wiederholen'], ['Strg+X', 'Ausschneiden'], ['Strg+C', 'Kopieren'], ['Strg+V', 'Einfügen'], ['Strg+D', 'Duplizieren'], ['Strg+A', 'Alles auswählen'], ['Entf / Rücktaste', 'Löschen'],
         ['R', 'Drehen 90° rechts'], ['Shift+R', 'Drehen 90° links'], ['F', 'Spiegeln'], ['Pfeiltasten', 'Auswahl um 1 Raster verschieben (ohne Auswahl: Ansicht)'], ['Shift+Pfeiltasten', 'um 4 Raster verschieben'],
-        ['Tab / Shift+Tab', 'Nächstes / vorheriges Bauteil auswählen'], ['Enter / F2 / E', 'Eigenschaften bzw. Programm'], ['Strg+] / Strg+[', 'In den Vorder- / Hintergrund']]) +
+        ['Tab / Shift+Tab', 'Nächstes / vorheriges Bauteil auswählen'], ['Enter / F2 / E', 'Eigenschaften bzw. Programm'], ['Strg+] / Strg+[', 'In den Vorder- / Hintergrund'], ['G', 'Ersatzwiderstand der ausgewählten Widerstände mit Rechenweg']]) +
       rows('Werkzeuge', [['Esc / V', 'Auswahl'], ['W', 'Draht'], ['P', 'Stift'], ['X', 'Radierer'], ['B', 'Bedienmodus (nur schalten)'], ['Strg+F', 'Bauteil suchen (Enter = erstes Ergebnis platzieren)']]) +
       rows('Ansicht & Simulation', [['Strg++ / Strg+−', 'Vergrößern / Verkleinern'], ['Strg+0', 'Alles anzeigen'], ['Strg+1', 'Zoom 100 %'], ['Strg+Shift+L', 'Hell / Dunkel umschalten'], ['O', 'Oszilloskop / Konsole ein/aus'], ['Leertaste / F5', 'Simulation starten / anhalten'], ['Shift+F5', 'Simulation zurücksetzen'], ['Strg+,', 'Einstellungen'], ['F1', 'Diese Übersicht']]) +
       `<h5>Maus</h5><table class="keys">

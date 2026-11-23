@@ -174,6 +174,22 @@ const EXAMPLES = [
     ],
   },
   {
+    cat: 'Grundlagen', name: 'Reihen- und Parallelschaltung (Ersatzwiderstand)', s: { dt: 5e-6, speed: 0.001 }, select: 'resistor',
+    e: [
+      ['text', 64, 16, { text: 'Alle Widerstände sind ausgewählt → Infofeld zeigt R_ges. „📐 Rechenweg“ oder Taste G für alle Schritte.', size: 14 }],
+      ['dcsrc', 96, 352, 96, 96, { V: 12 }],
+      ['resistor', 96, 96, 256, 96, { R: 470, name: 'R1' }],
+      ['resistor', 256, 96, 384, 96, { R: 1000, name: 'R2' }],
+      ['wire', 256, 96, 256, 192],
+      ['resistor', 256, 192, 384, 192, { R: 1500, name: 'R3' }],
+      ['wire', 384, 192, 384, 96],
+      ['wire', 384, 96, 512, 96],
+      ['resistor', 512, 96, 512, 352, { R: 330, name: 'R4' }],
+      ['wire', 512, 352, 96, 352],
+      ['ground', 96, 352, 96, 384],
+    ],
+  },
+  {
     cat: 'Grundlagen', name: 'RC-Glied (Laden und Entladen)', s: { dt: 1e-5, speed: 0.02 }, scope: [[1, 'v'], [3, 'v']],
     e: [
       ['text', 64, 40, { text: 'RC-Glied: τ = R·C = 2,2 ms – siehe Oszilloskop', size: 14 }],
