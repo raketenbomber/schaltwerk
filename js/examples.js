@@ -190,6 +190,22 @@ const EXAMPLES = [
     ],
   },
   {
+    cat: 'Grundlagen', name: 'Brückenschaltung (Gauß-Verfahren)', s: { dt: 5e-6, speed: 0.001 }, gauss: true,
+    e: [
+      ['text', 64, 16, { text: 'Brückenschaltung: keine reine Reihen-/Parallelschaltung → Simulation → 🧮 Gauß-Verfahren (Shift+G)', size: 14 }],
+      ['dcsrc', 96, 320, 96, 96, { V: 10 }],
+      ['wire', 96, 96, 160, 96],
+      ['resistor', 160, 96, 320, 96, { R: 1000, name: 'R1' }],
+      ['wire', 160, 96, 160, 256],
+      ['resistor', 160, 256, 320, 256, { R: 2200, name: 'R2' }],
+      ['resistor', 320, 96, 480, 96, { R: 3300, name: 'R3' }],
+      ['resistor', 320, 256, 480, 256, { R: 1000, name: 'R4' }],
+      ['resistor', 320, 96, 320, 256, { R: 4700, name: 'R5' }],
+      ['wire', 480, 96, 480, 256], ['wire', 480, 256, 480, 320], ['wire', 480, 320, 96, 320],
+      ['ground', 96, 320, 96, 352],
+    ],
+  },
+  {
     cat: 'Grundlagen', name: 'RC-Glied (Laden und Entladen)', s: { dt: 1e-5, speed: 0.02 }, scope: [[1, 'v'], [3, 'v']],
     e: [
       ['text', 64, 40, { text: 'RC-Glied: τ = R·C = 2,2 ms – siehe Oszilloskop', size: 14 }],

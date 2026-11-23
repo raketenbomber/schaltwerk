@@ -20,6 +20,7 @@
   const view = { s: 1.4, ox: 40, oy: 40 };
   let running = true, tool = 'select', placeEntry = null, lock = false;
   const selection = new Set();
+  let showNodes = false, nodeLabelCache = null;
   let hoverEl = null, drag = null, ghost = null, dirty = true, clipboard = null;
   const undoStack = [], redoStack = [];
 
@@ -214,6 +215,8 @@
         if (e.isWire || e.kind === 'two') D.dots(e.x1, e.y1, e.x2, e.y2, e.curPos);
       }
     }
+    // Knotennummern (Gauß / Knotenpotentialverfahren)
+    if (showNodes) drawNodeLabels();
     // Endpunkt-Griffe der Auswahl
     if (selection.size === 1 && !lock) {
       const e = [...selection][0];
@@ -253,6 +256,33 @@
     updateStatus();
   }
 
+  function nodeLabels() {
+    const key = sim.els.length + ':' + (sim.nNodes || 0) + ':' + sim.stepCount;
+    if (nodeLabelCache && nodeLabelCache.n === sim.nNodes && nodeLabelCache.els === sim.els && !sim.needAnalyze && nodeLabelCache.ver === changeVer) return nodeLabelCache.map;
+    let sys; try { sys = buildNodal(sim); } catch (e) { return new Map(); }
+    const best = new Map();
+    for (const e of sim.els) {
+      if (!e._keys || !e.nodes) continue;
+      e._keys.forEach((k, i) => {
+        const n = e.nodes[i]; if (!sys.nidx.has(n)) return;
+        const c = sim.ptCount.get(k) || 0, cur = best.get(n);
+        if (!cur || c > cur.c) best.set(n, { k, c });
+      });
+    }
+    const map = new Map();
+    for (const [n, { k }] of best) map.set(n, { label: sys.nidx.get(n) + 1, pt: k.split(',').map(Number) });
+    nodeLabelCache = { n: sim.nNodes, els: sim.els, ver: changeVer, map };
+    return map;
+  }
+  function drawNodeLabels() {
+    const r = 8;
+    for (const { label, pt } of nodeLabels().values()) {
+      const x = pt[0] + 11, y = pt[1] - 11;
+      ctx.fillStyle = D.theme === 'light' ? '#7c3aed' : '#b388ff';
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+      D.text(String(label), x, y + 0.5, { size: 10, bold: true, color: '#fff' });
+    }
+  }
   function updateStatus() {
     const st = $('#status');
     let h = '';
@@ -290,7 +320,9 @@
     changed();
   }
   let saveTimer = null;
+  let changeVer = 0;
   function changed() {
+    changeVer++;
     sim.needAnalyze = true; markDirty();
     try { syncProbes(); } catch (e) { }
     clearTimeout(saveTimer);
@@ -701,7 +733,9 @@
     if (k === 'r') { if (sh) { if (selection.size && !lock) { pushUndo(); for (const el of selection) { el.rotate(); el.rotate(); el.rotate(); } changed(); } } else rotateSel(); }
     else if (k === 'f') flipSel();
     else if (k === 'w') setTool('wire');
+    else if (k === 'g' && sh) gaussDlg();
     else if (k === 'g') eqDlg();
+    else if (k === 'n') { showNodes = !showNodes; nodeLabelCache = null; markDirty(); toast(showNodes ? 'Knotennummern an' : 'Knotennummern aus', 900); }
     else if (k === 'p') setTool('pen');
     else if (k === 'x') setTool('eraser');
     else if (k === 'v' || k === 's') setTool('select');
@@ -737,6 +771,7 @@
         S('Einfügen', 'Strg+V', () => paste([snap(d.wx), snap(d.wy)])), S('Alles auswählen', 'Strg+A', selectAll), '-',
         S('Bauteil suchen …', 'Strg+F', () => { if (window.innerWidth <= 820) $('#palette').classList.add('open'); $('#palSearch').focus(); }),
         S('Draht zeichnen', 'W', () => setTool('wire')), S('Stift', 'P', () => setTool('pen')), '-',
+        S('🧮 Gauß-Verfahren …', 'Shift+G', gaussDlg), S('📐 Ersatzwiderstand (Auswahl) …', 'G', eqDlg), '-',
         S('Alles anzeigen', 'Strg+0', fitView), S(running ? 'Simulation anhalten' : 'Simulation starten', 'Leertaste', () => toggleRun()), S('Simulation zurücksetzen', 'Shift+F5', resetSim), '-',
         S(D.theme === 'light' ? 'Dunkles Design' : 'Helles Design', 'Strg+Shift+L', cycleTheme)];
     }
@@ -981,6 +1016,102 @@
     }
     h += '</div>';
     openDlg({ title: 'Ersatzwiderstand – Reihen- und Parallelschaltung', body: h, wide: false, buttons: [{ label: 'Schließen', pri: true }] });
+  }
+
+  // ---------- Gauß-Verfahren ----------
+  const fmtN = v => { if (!isFinite(v)) return '—'; if (Math.abs(v) < 1e-10) return '0'; let t = (+v.toPrecision(4)).toString(); if (/e/.test(t)) t = v.toExponential(3); return t.replace('.', ','); };
+  function matTable(sys, A, b, ord, opts = {}) {
+    const n = A.length;
+    let h = '<div class="mtwrap"><table class="mt"><thead><tr><th></th>' + sys.vars.map(v => `<th>${esc(v.name)}</th>`).join('') + '<th class="rs">rechte Seite</th></tr></thead><tbody>';
+    for (let i = 0; i < n; i++) {
+      const cls = (opts.changed && opts.changed.includes(i)) ? ' class="chg"' : (opts.pivotRow === i ? ' class="pvr"' : '');
+      h += `<tr${cls}><th title="${esc(sys.rows[ord[i]].name)}">Z${i + 1}</th>`;
+      for (let j = 0; j < n; j++) {
+        const v = A[i][j], c = [];
+        if (Math.abs(v) < 1e-10) c.push('z');
+        if (opts.pivot && opts.pivot[0] === i && opts.pivot[1] === j) c.push('pv');
+        h += `<td${c.length ? ` class="${c.join(' ')}"` : ''}>${fmtN(v)}</td>`;
+      }
+      h += `<td class="rs">${fmtN(b[i])}</td></tr>`;
+    }
+    return h + '</tbody></table></div>';
+  }
+  function eqText(sys, i) {
+    const row = sys.A[i], parts = [];
+    row.forEach((a, j) => {
+      if (Math.abs(a) < 1e-10) return;
+      const sgn = a < 0 ? '−' : '+', av = Math.abs(a);
+      parts.push(`${parts.length ? ' ' + sgn + ' ' : (a < 0 ? '−' : '')}${Math.abs(av - 1) < 1e-12 ? '' : fmtN(av) + '·'}${esc(sys.vars[j].name)}`);
+    });
+    return (parts.join('') || '0') + ' = ' + fmtN(sys.b[i]);
+  }
+  function gaussDlg() {
+    showNodes = true; nodeLabelCache = null; markDirty();
+    let sys;
+    try { sys = buildNodal(sim); } catch (e) { return toast('Gleichungssystem konnte nicht aufgestellt werden: ' + e.message, 4000); }
+    const n = sys.A.length;
+    let h = '<div class="eqdlg gauss">';
+    h += `<div class="eqrules"><b>Knotenpotentialverfahren:</b> Für jeden Knoten gilt die Knotenregel (Summe der abfließenden Ströme = 0). Unbekannte sind die Knotenpotentiale φ gegen Masse (0 V) und die Ströme durch Spannungsquellen bzw. geschlossene Schalter.<br>
+Einheiten: Leitwerte in <b>mS</b> (1/kΩ), Spannungen in <b>V</b>, Ströme in <b>mA</b>. Die Knotennummern sind auf der Schaltung violett markiert.</div>`;
+    if (!n) { h += '<p class="eqwarn">Keine passenden Bauteile gefunden – das Verfahren braucht Widerstände und Quellen.</p></div>'; return openDlg({ title: 'Gauß-Verfahren', body: h, buttons: [{ label: 'Schließen', pri: true }] }); }
+    // Knotenliste
+    h += '<h4>1. Knoten und Unbekannte</h4><table class="kt"><tr><th>Knoten</th><th>Potential</th><th>angeschlossen</th></tr>' +
+      sys.nodes.map((nd, i) => `<tr><td>${i + 1}</td><td>φ${i + 1}</td><td>${esc([...new Set(sys.rows[i].terms)].join(', ') || '—')}</td></tr>`).join('') +
+      '<tr><td>0</td><td>0 V</td><td>Masse (Bezugspunkt)</td></tr></table>';
+    const warn = [];
+    if (sys.unsupported.length) warn.push('Nicht im Gleichungssystem (nichtlinear/komplex): ' + sys.unsupported.map(([t, c]) => c + '× ' + t).join(', ') + ' – Ergebnisse können deshalb von der Simulation abweichen.');
+    if (sys.omitted.length) warn.push('Weggelassen: ' + [...new Set(sys.omitted)].join(', ') + '.');
+    for (const t of sys.notes) warn.push(t);
+    if (warn.length) h += '<ul class="eqnotes">' + warn.map(w => `<li>${esc(w)}</li>`).join('') + '</ul>';
+    // Gleichungen
+    h += '<h4>2. Gleichungssystem</h4><div class="eqlist">' + sys.rows.map((r, i) => `<div><span class="eqlbl">${esc(r.name)}:</span> <span class="eqf">${eqText(sys, i)}</span></div>`).join('') + '</div>';
+    h += '<h4>3. Erweiterte Koeffizientenmatrix [A | b]</h4>' + matTable(sys, sys.A, sys.b, [...Array(n).keys()]);
+    const res = gaussSolve(sys.A, sys.b);
+    // Elimination
+    const elim = res.steps.filter(s => s.kind === 'elim');
+    h += `<h4>4. Gauß-Elimination (Vorwärts)</h4>`;
+    const many = n > 8;
+    elim.forEach((st, si) => {
+      const k = st.k;
+      let d = `<div class="gstep"><div class="eqst">Schritt ${si + 1}: Spalte ${k + 1} (${esc(sys.vars[k].name)}) – Pivotelement a<sub>${k + 1}${k + 1}</sub> = ${fmtN(st.A[k][k])}</div>`;
+      if (st.swapped) d += `<div class="gop">Z${st.swapped[0] + 1} ↔ Z${st.swapped[1] + 1} (Zeilentausch, weil das Pivotelement 0 war)</div>`;
+      d += st.ops.map(o => `<div class="gop">Z${o.i + 1} ← Z${o.i + 1} ${o.f < 0 ? '+' : '−'} ${fmtN(Math.abs(o.f))} · Z${o.k + 1}</div>`).join('');
+      d += matTable(sys, st.A, st.b, st.ord, { pivot: [k, k], changed: st.changed, pivotRow: k }) + '</div>';
+      h += many ? `<details${si === elim.length - 1 ? ' open' : ''}><summary>Schritt ${si + 1}: Spalte ${k + 1}</summary>${d}</details>` : d;
+    });
+    if (!elim.length) h += '<p class="eqsmall">Die Matrix hat bereits Dreiecksform.</p>';
+    if (!res.ok) { h += `<p class="eqwarn">${esc(res.msg)}</p></div>`; return openDlg({ title: 'Gauß-Verfahren', body: h, wide: true, buttons: [{ label: 'Schließen', pri: true }] }); }
+    // Rückwärtseinsetzen
+    h += '<h4>5. Rückwärtseinsetzen</h4><div class="eqlist">';
+    for (const bk of res.back) {
+      const v = sys.vars[bk.i];
+      const num = bk.parts.length ? `(${fmtN(bk.bi)}${bk.parts.map(p => ` ${p.a < 0 ? '+' : '−'} ${fmtN(Math.abs(p.a))}·${fmtN(res.x[p.j])}`).join('')})` : fmtN(bk.bi);
+      const sym = bk.parts.length ? `(b${bk.i + 1}${bk.parts.map(p => ` − a<sub>${bk.i + 1}${p.j + 1}</sub>·${esc(sys.vars[p.j].name)}`).join('')})` : `b${bk.i + 1}`;
+      h += `<div class="eqf">${esc(v.name)} = ${sym} / a<sub>${bk.i + 1}${bk.i + 1}</sub> = ${num} / ${fmtN(bk.aii)} = <b>${fmtN(bk.x)} ${v.unit}</b></div>`;
+    }
+    h += '</div>';
+    // Ergebnis
+    h += '<h4>6. Ergebnis</h4><table class="kt res"><tr><th>Größe</th><th>Gauß</th><th>Simulation</th></tr>';
+    sys.vars.forEach((v, i) => {
+      let simv = '—';
+      if (v.node !== undefined) simv = fmtN(sim.v(v.node)) + ' V';
+      else if (v.br && v.br.el) { const el = v.br.el; const c = el.type === 'rail' ? -el.cur : el.cur; if (isFinite(c)) simv = fmtN(c * 1000) + ' mA'; }
+      h += `<tr><td>${esc(v.name)}</td><td><b>${fmtN(res.x[i])} ${v.unit}</b></td><td>${simv}</td></tr>`;
+    });
+    h += '</table>';
+    // Zweigströme
+    const gbr = sys.branches.filter(b => b.type === 'G');
+    if (gbr.length) {
+      const phi = nd => nd === 0 ? 0 : res.x[sys.nidx.get(nd)];
+      h += '<h4>7. Ströme und Spannungen an den Widerständen</h4><table class="kt res"><tr><th>Bauteil</th><th>U = φ<sub>a</sub> − φ<sub>b</sub></th><th>I = U · G</th><th>P = U · I</th></tr>';
+      for (const br of gbr) {
+        const U = phi(br.a) - phi(br.b), I = U * br.val;
+        h += `<tr><td>${esc(br.name)}</td><td>${fmtN(U)} V</td><td>${fmtN(I * 1000)} mA</td><td>${esc(fmtSI(U * I, 'W'))}</td></tr>`;
+      }
+      h += '</table>';
+    }
+    h += '</div>';
+    openDlg({ title: `Gauß-Verfahren – ${n} Gleichungen mit ${n} Unbekannten`, body: h, wide: true, buttons: [{ label: showNodes ? 'Knotennummern ausblenden' : 'Knotennummern zeigen', fn: () => { showNodes = !showNodes; markDirty(); } }, { label: 'Schließen', pri: true }] });
   }
 
   let hoverT = 0;
@@ -1277,12 +1408,14 @@
         S('Stift', 'P', () => setTool('pen')), S('Radierer', 'X', () => setTool('eraser')), S('Alle Zeichnungen löschen', '', clearInk)];
       case 'sim': return [
         S(running ? 'Anhalten' : 'Starten', 'Leertaste / F5', () => toggleRun()), S('Zurücksetzen', 'Shift+F5', resetSim), '-',
+        S('🧮 Gauß-Verfahren (Gleichungssystem) …', 'Shift+G', gaussDlg), '-',
         S('Einstellungen …', 'Strg+,', settingsDlg)];
       case 'view': return [
         S('Vergrößern', 'Strg++', () => zoomKey(1.25)), S('Verkleinern', 'Strg+−', () => zoomKey(0.8)), S('Alles anzeigen', 'Strg+0', fitView), S('Zoom 100 %', 'Strg+1', () => { view.s = 1; markDirty(); }), '-',
         S((prefs.theme || 'auto') === 'auto' ? '✓ Design automatisch (wie System)' : 'Design automatisch (wie System)', '', () => setTheme('auto')),
         S(prefs.theme === 'dark' ? '✓ Dunkles Design' : 'Dunkles Design', '', () => setTheme('dark')),
         S(prefs.theme === 'light' ? '✓ Helles Design' : 'Helles Design', '', () => setTheme('light')), '-',
+        S((showNodes ? '✓ ' : '') + 'Knotennummern anzeigen', 'N', () => { showNodes = !showNodes; nodeLabelCache = null; markDirty(); }),
         S('Oszilloskop / Konsole', 'O', () => $('#bottom').classList.contains('hidden') ? openBottom() : closeBottom()),
         S('Bedienmodus (nur schalten)', 'B', () => $('#tbLock').click())];
       case 'examples': {
@@ -1351,6 +1484,7 @@
     else if (!scope.chs.length) closeBottom();
     setTimeout(fitView, 80);
     if (ex.select) { sim.els.filter(e => e.type === ex.select).forEach(e => selection.add(e)); showInfo(true); }
+    if (ex.gauss) { showNodes = true; nodeLabelCache = null; }
     toggleRun(true);
     setURL(location.pathname + location.search);
   }
@@ -1482,6 +1616,7 @@
 <li>Maus über ein Bauteil halten → Datenbox mit Kennwerten, aktuellen Werten, Messwerten (Mittelwert, Effektivwert, Spitze-Spitze, Frequenz) und Potentialen aller Anschlüsse. Auf dem Handy: Bauteil antippen.</li>
 <li>Messtechnik-Palette: Multimeter (V⎓, V~, A⎓, A~, Ω, Durchgang), Volt-/Amperemeter, Wattmeter (P, S, cos φ), Frequenzzähler und Oszi-Tastköpfe CH1–CH4 (erscheinen automatisch auf dem Oszilloskop).</li>
 <li><b>Ersatzwiderstand:</b> mehrere Widerstände auswählen (Rahmen ziehen, Strg+Klick) → Infofeld zeigt R<sub>ges</sub> als Formel, „📐 Rechenweg“ bzw. Taste <kbd>G</kbd> zeigt alle Schritte für Reihen- und Parallelschaltungen.</li>
+<li><b>Gauß-Verfahren</b> (Simulation → 🧮 bzw. <kbd>Shift</kbd>+<kbd>G</kbd>): stellt das Gleichungssystem nach dem Knotenpotentialverfahren auf und löst es Schritt für Schritt mit Tabellen der erweiterten Koeffizientenmatrix, Rückwärtseinsetzen und Vergleich mit der Simulation. Knotennummern mit <kbd>N</kbd> ein-/ausblenden.</li>
 <li>„∿ U“ / „∿ I“ im Infofeld legt ein beliebiges Bauteil aufs Oszilloskop (bis zu 4 Kanäle). Die Legende zeigt Vss, Mittelwert, Effektivwert und Frequenz.</li></ul>
 <h4>Teilen</h4><ul><li>„🔗 Teilen“ erzeugt einen Link, der die ganze Schaltung enthält. Zusätzlich: Datei speichern (.json), Text-Export, Falstad-Import.</li>
 <li>Deine Schaltung wird automatisch im Browser zwischengespeichert.</li></ul></div>`],
@@ -1526,7 +1661,7 @@
       rows('Datei', [['Alt+N', 'Neue Schaltung'], ['Strg+O', 'Datei öffnen'], ['Strg+S', 'Speichern (.json)'], ['Strg+Shift+S', 'Als Bild (PNG) speichern'], ['Strg+L', 'Link zum Teilen'], ['Strg+E', 'Als Text exportieren'], ['Strg+I', 'Importieren (Text / Falstad)']]) +
       rows('Bearbeiten', [['Strg+Z', 'Rückgängig'], ['Strg+Y / Strg+Shift+Z', 'Wiederholen'], ['Strg+X', 'Ausschneiden'], ['Strg+C', 'Kopieren'], ['Strg+V', 'Einfügen'], ['Strg+D', 'Duplizieren'], ['Strg+A', 'Alles auswählen'], ['Entf / Rücktaste', 'Löschen'],
         ['R', 'Drehen 90° rechts'], ['Shift+R', 'Drehen 90° links'], ['F', 'Spiegeln'], ['Pfeiltasten', 'Auswahl um 1 Raster verschieben (ohne Auswahl: Ansicht)'], ['Shift+Pfeiltasten', 'um 4 Raster verschieben'],
-        ['Tab / Shift+Tab', 'Nächstes / vorheriges Bauteil auswählen'], ['Enter / F2 / E', 'Eigenschaften bzw. Programm'], ['Strg+] / Strg+[', 'In den Vorder- / Hintergrund'], ['G', 'Ersatzwiderstand der ausgewählten Widerstände mit Rechenweg']]) +
+        ['Tab / Shift+Tab', 'Nächstes / vorheriges Bauteil auswählen'], ['Enter / F2 / E', 'Eigenschaften bzw. Programm'], ['Strg+] / Strg+[', 'In den Vorder- / Hintergrund'], ['G', 'Ersatzwiderstand der ausgewählten Widerstände mit Rechenweg'], ['Shift+G', 'Gauß-Verfahren: Gleichungssystem der Schaltung mit Tabellen'], ['N', 'Knotennummern ein/aus']]) +
       rows('Werkzeuge', [['Esc / V', 'Auswahl'], ['W', 'Draht'], ['P', 'Stift'], ['X', 'Radierer'], ['B', 'Bedienmodus (nur schalten)'], ['Strg+F', 'Bauteil suchen (Enter = erstes Ergebnis platzieren)']]) +
       rows('Ansicht & Simulation', [['Strg++ / Strg+−', 'Vergrößern / Verkleinern'], ['Strg+0', 'Alles anzeigen'], ['Strg+1', 'Zoom 100 %'], ['Strg+Shift+L', 'Hell / Dunkel umschalten'], ['O', 'Oszilloskop / Konsole ein/aus'], ['Leertaste / F5', 'Simulation starten / anhalten'], ['Shift+F5', 'Simulation zurücksetzen'], ['Strg+,', 'Einstellungen'], ['F1', 'Diese Übersicht']]) +
       `<h5>Maus</h5><table class="keys">

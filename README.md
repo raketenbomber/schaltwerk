@@ -9,6 +9,7 @@ Schaltwerk ist ein Schaltungssimulator, der komplett im Browser läuft. Er ist v
 - **Falstad-Import:** Falstad-Links (`?ctz=…`) oder Falstad-Text einfügen. Grundbauteile werden übernommen.
 - **Messtechnik:** Multimeter (V⎓, V~, A⎓, A~, Ω, Durchgang), Volt- und Amperemeter, Wattmeter (P, S, cos φ), Frequenzzähler und Oszilloskop-Tastköpfe CH1–CH4, die automatisch auf dem Oszilloskop erscheinen
 - **Gleichungen für Reihen- und Parallelschaltungen:** Widerstände auswählen, dann zeigt das Infofeld R_ges als Formel, z. B. R1 + (R2 ∥ R3) + R4. „📐 Rechenweg“ bzw. Taste <kbd>G</kbd> zeigt alle Schritte mit eingesetzten Werten sowie I_ges und P_ges. Brückenschaltungen werden per Knotenanalyse gelöst. Bei einzelnen Widerständen erscheint das ohmsche Gesetz mit eingesetzten Werten.
+- **Gauß-Verfahren mit Tabellen:** stellt das Gleichungssystem der Schaltung nach dem Knotenpotentialverfahren auf (Knotennummern werden eingeblendet) und löst es Schritt für Schritt. Jede Elimination erscheint als Tabelle der erweiterten Koeffizientenmatrix [A | b] mit markiertem Pivotelement, danach folgen Rückwärtseinsetzen, eine Ergebnistabelle mit Vergleich zur Simulation sowie Ströme und Leistungen aller Widerstände (Simulation → 🧮 bzw. <kbd>Shift</kbd>+<kbd>G</kbd>).
 - **Datenbox beim Überfahren mit der Maus:** Kennwerte, aktuelle Werte, gemittelte Messwerte (Mittelwert, Effektivwert, Spitze-Spitze, Frequenz) und die Potentiale aller Anschlüsse. Auf dem Handy erscheinen die Daten nach Antippen im Infofeld.
 - **Stift** zum Zeichnen und Markieren: 9 Farben plus eigene Farbe, 3 Strichstärken, Radierer. Zeichnungen werden beim Teilen mitgespeichert.
 - Oszilloskop mit 4 Kanälen, serielle Konsole, Rückgängig/Wiederholen, Kopieren/Einfügen, automatisches Zwischenspeichern
@@ -124,7 +125,7 @@ Für MCU-Ausgänge gibt es zusätzlich kompakte Bauteile (Relais mit Wechsler, S
 
 ## 📚 Beispiele (Menü „Beispiele“)
 
-LED mit Vorwiderstand · Reihen- und Parallelschaltung (Ersatzwiderstand) · Messtechnik (Wattmeter, Multimeter, Tastköpfe) · Spannungsteiler · RC-Glied · LC-Schwingkreis · Transistor als Schalter · invertierender OPV · Halbaddierer · MCU mit Taster und millis() · Lauflicht · PWM-Dimmer mit seriellem Monitor · MCU schaltet Relais · SPS-Selbsthaltung · SPS-Ampel (Schrittkette) · SPS-Zähler mit Analogeingang · Schütz-Selbsthaltung · Treppenhauslicht · Wendeschützschaltung mit Verriegelung
+LED mit Vorwiderstand · Reihen- und Parallelschaltung (Ersatzwiderstand) · Brückenschaltung (Gauß-Verfahren) · Messtechnik (Wattmeter, Multimeter, Tastköpfe) · Spannungsteiler · RC-Glied · LC-Schwingkreis · Transistor als Schalter · invertierender OPV · Halbaddierer · MCU mit Taster und millis() · Lauflicht · PWM-Dimmer mit seriellem Monitor · MCU schaltet Relais · SPS-Selbsthaltung · SPS-Ampel (Schrittkette) · SPS-Zähler mit Analogeingang · Schütz-Selbsthaltung · Treppenhauslicht · Wendeschützschaltung mit Verriegelung
 
 ## 🧮 Technik
 
@@ -144,6 +145,7 @@ js/mcu.js           Mikrocontroller: Arduino-C → JavaScript
 js/plc.js           SPS: ST-Compiler und Funktionsbausteine
 js/io.js            Speichern, Teilen-Links, Falstad-Import
 js/rnet.js          Ersatzwiderstand (Reihe/Parallel, Rechenweg)
+js/gauss.js         Knotenpotentialverfahren + Gauß-Verfahren
 js/examples.js      Beispielschaltungen
 js/ui.js            Editor, Oszilloskop, Menüs
 dist/schaltwerk.html  Alles in einer Datei (erzeugt mit tools/build.py)
