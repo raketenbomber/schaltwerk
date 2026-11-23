@@ -35,7 +35,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ibtn.run.paused { color: var(--acc2); }
 .ibtn.share { color: var(--acc); }
 #speed { width: 110px; accent-color: var(--acc); }
-#simtime { font-size: 12px; color: var(--mut); min-width: 92px; }
+.dotctl { display: flex; align-items: center; gap: 5px; }
+.dotico { color: var(--acc2); font-size: 20px; line-height: 1; letter-spacing: -1px; }
+#dotval { font-size: 12px; color: var(--mut); min-width: 34px; }
 
 .menupop { position: fixed; z-index: 40; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 6px; min-width: 230px; max-height: calc(100vh - 70px); overflow: auto; box-shadow: 0 10px 30px var(--shadow); }
 .menupop .mi { display: flex; justify-content: space-between; gap: 18px; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
@@ -164,7 +166,7 @@ body.botopen #main { bottom: var(--bot); }
   :root { --top: 46px; --bot: 200px; }
   .bname { display: none; }
   #speed { width: 70px; }
-  #simtime { display: none; }
+  #dotval { display: none; }
   .share .lbl { display: none; }
   .mbtn { padding: 7px 7px; font-size: 13.5px; }
   #palette { position: fixed; top: var(--top); bottom: 0; left: 0; width: min(330px, 88vw); transform: translateX(-102%); transition: transform .2s; box-shadow: 10px 0 30px var(--shadow); z-index: 30; }

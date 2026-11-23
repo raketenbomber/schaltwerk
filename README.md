@@ -60,6 +60,7 @@ Es gibt keine Installation und keinen Build-Schritt. Nötig ist nur ein aktuelle
 | Kopie verschieben | <kbd>Strg</kbd>+Ziehen | Duplizieren |
 | Fein verschieben | Pfeiltasten (mit <kbd>Shift</kbd> 4 Raster) | – |
 | Hell / Dunkel | <kbd>Strg</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> | ☀️/🌙-Knopf |
+| Strompunkte schneller/langsamer | Regler ⋯ oben rechts (ganz links = stehend) | ebenso |
 | Alle Tastenkürzel | <kbd>F1</kbd> | Menü → Hilfe |
 
 Farben: **grün** = positive Spannung, **rot** = negative Spannung, **gelbe Punkte** = Stromfluss. Offene Anschlüsse werden rot umrandet.

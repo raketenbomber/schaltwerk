@@ -46,7 +46,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .ibtn.run.paused { color: var(--acc2); }
 .ibtn.share { color: var(--acc); }
 #speed { width: 110px; accent-color: var(--acc); }
-#simtime { font-size: 12px; color: var(--mut); min-width: 92px; }
+.dotctl { display: flex; align-items: center; gap: 5px; }
+.dotico { color: var(--acc2); font-size: 20px; line-height: 1; letter-spacing: -1px; }
+#dotval { font-size: 12px; color: var(--mut); min-width: 34px; }
 
 .menupop { position: fixed; z-index: 40; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; padding: 6px; min-width: 230px; max-height: calc(100vh - 70px); overflow: auto; box-shadow: 0 10px 30px var(--shadow); }
 .menupop .mi { display: flex; justify-content: space-between; gap: 18px; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
@@ -175,7 +177,7 @@ body.botopen #main { bottom: var(--bot); }
   :root { --top: 46px; --bot: 200px; }
   .bname { display: none; }
   #speed { width: 70px; }
-  #simtime { display: none; }
+  #dotval { display: none; }
   .share .lbl { display: none; }
   .mbtn { padding: 7px 7px; font-size: 13.5px; }
   #palette { position: fixed; top: var(--top); bottom: 0; left: 0; width: min(330px, 88vw); transform: translateX(-102%); transition: transform .2s; box-shadow: 10px 0 30px var(--shadow); z-index: 30; }
@@ -218,8 +220,7 @@ kbd { background: var(--bg3); border: 1px solid var(--line); border-bottom-width
   <div class="simctl">
     <button id="btnRun" class="ibtn run" title="Start/Stopp (Leertaste / F5)">⏸</button>
     <button id="btnReset" class="ibtn" title="Zurücksetzen (Shift+F5)">⟲</button>
-    <input id="speed" type="range" min="0" max="100" step="1" title="Simulationsgeschwindigkeit">
-    <span id="simtime" class="mono">t = 0 s</span>
+    <label class="dotctl" title="Geschwindigkeit der Strompunkte (ganz links = stehend)"><span class="dotico">⋯</span><input id="speed" type="range" min="0" max="100" step="1"><span id="dotval" class="mono">×1</span></label>
     <button id="btnTheme" class="ibtn" title="Hell/Dunkel umschalten (Strg+Shift+L)">🌙</button>
     <button id="btnShare" class="ibtn share" title="Link zum Teilen (Strg+L)">🔗<span class="lbl"> Teilen</span></button>
   </div>
@@ -4116,10 +4117,11 @@ const EXAMPLES = [
           vrange = mx > vrange ? mx : vrange + (mx - vrange) * 0.05;
           scopeDirty = true;
         }
-        const k = 22 * prefs.dotSpeed * dtR;
+        // ×1 ≈ 100 px/s bei 15 mA; max. 7 px pro Bild (halber Punktabstand), sonst wirken die Punkte rückwärts
+        const k = 2.2 * prefs.dotSpeed * dtR;
         for (const e of sim.els) {
           const a = Math.abs(e.cur);
-          e.curPos += a < 1e-7 ? 0 : Math.sign(e.cur) * Math.min(160, Math.log10(1 + a / 1e-6) * 12) * k;
+          if (a >= 1e-7) e.curPos = (e.curPos + Math.sign(e.cur) * Math.min(7, Math.log10(1 + a / 1e-6) * 10 * k)) % 1600;
           if (e.animate) e.animate(dtR);
         }
         dirty = true;
@@ -4127,7 +4129,7 @@ const EXAMPLES = [
     }
     if (dirty) { dirty = false; try { render(); } catch (e) { console.error(e); } }
     if (scopeDirty && !$('#bottom').classList.contains('hidden')) { scopeDirty = false; renderScope(); }
-    if (ts - infoT > 200) { infoT = ts; refreshInfo(); $('#simtime').textContent = 't = ' + fmtSI(sim.t, 's'); }
+    if (ts - infoT > 200) { infoT = ts; refreshInfo(); }
   }
 
   function toggleRun(v) {
@@ -4503,8 +4505,6 @@ const EXAMPLES = [
     sim.dt = settings.dt || 5e-6;
     sim.integ = settings.integ || 'gear';
     circ.speed = settings.speed || 0.001;
-    $('#speed').value = sliderFromSpeed(circ.speed);
-    $('#speed').title = speedLabel();
     selection.clear(); scope.chs = [];
     sim.reset(); clearConsole(); vrange = 5;
     changed(); showInfo(true);
@@ -4604,7 +4604,6 @@ const EXAMPLES = [
 <div class="field check"><input type="checkbox" id="setVals" ${prefs.showVals ? 'checked' : ''}><label for="setVals">Bauteilwerte anzeigen</label></div>
 <div class="field check"><input type="checkbox" id="setDots" ${prefs.dots ? 'checked' : ''}><label for="setDots">Stromfluss animieren</label></div>
 <div class="field check"><input type="checkbox" id="setGrid" ${prefs.grid ? 'checked' : ''}><label for="setGrid">Raster anzeigen</label></div>
-<div class="field"><label>Geschwindigkeit der Strompunkte</label><input type="range" id="setDs" min="0.1" max="4" step="0.1" value="${prefs.dotSpeed}"></div>
 <p class="ref">Tipp: Für MCU-, SPS- und VPS-Schaltungen Zeitschritt <code>1m</code> und Geschwindigkeit „Echtzeit“; für Analogschaltungen kleine Zeitschritte (z. B. <code>5u</code>).</p>
 <div class="btns" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="preRT">MCU/SPS/VPS: 1 ms, Echtzeit</button><button class="btn" id="preAn">Analog: 5 µs, langsam</button></div>`;
     openDlg({
@@ -4615,8 +4614,8 @@ const EXAMPLES = [
           if (!(dt > 0 && dt < 1)) { toast('Ungültiger Zeitschritt'); return false; }
           pushUndo();
           sim.dt = dt; sim.integ = $('#setInteg').value;
-          circ.speed = speedFromSlider(+$('#setSp').value); $('#speed').value = $('#setSp').value; $('#speed').title = speedLabel();
-          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked; prefs.dotSpeed = +$('#setDs').value;
+          circ.speed = speedFromSlider(+$('#setSp').value);
+          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked;
           prefs.theme = $('#setTheme').value;
           store.set('schaltwerk.prefs', prefs);
           sim.needAnalyze = true; changed(); applyTheme();
@@ -4646,7 +4645,7 @@ const EXAMPLES = [
 <li><kbd>R</kbd> drehen, <kbd>F</kbd> spiegeln, <kbd>Entf</kbd> löschen, <kbd>Strg</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> rückgängig/wiederholen, <kbd>Strg</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd>.</li>
 <li>Maus: Rahmen ziehen = Mehrfachauswahl, rechte/mittlere Taste = verschieben, Mausrad = Zoom, <kbd>Shift</kbd>+Rad über Poti = verstellen.</li>
 <li>Touch: ein Finger auf freier Fläche = verschieben, zwei Finger = zoomen. „Bedienen“ sperrt das Verschieben, damit nur Schalter bedient werden.</li></ul>
-<h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss.</li>
+<h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss. Die Geschwindigkeit der Punkte stellst du mit dem Regler ⋯ oben ein (ganz links = stehend, Mitte = normal, rechts = ×10).</li>
 <li>Bauteil auswählen → Infofeld zeigt U, I, P. „∿ U“ / „∿ I“ legt einen Kanal aufs Oszilloskop (bis zu 4).</li></ul>
 <h4>Teilen</h4><ul><li>„🔗 Teilen“ erzeugt einen Link, der die ganze Schaltung enthält. Zusätzlich: Datei speichern (.json), Text-Export, Falstad-Import.</li>
 <li>Deine Schaltung wird automatisch im Browser zwischengespeichert.</li></ul></div>`],
@@ -4729,7 +4728,20 @@ const EXAMPLES = [
   $('#tbFit').onclick = fitView;
   $('#btnRun').onclick = () => toggleRun();
   $('#btnReset').onclick = resetSim;
-  $('#speed').oninput = () => { circ.speed = speedFromSlider(+$('#speed').value); $('#speed').title = speedLabel(); toast(speedLabel(), 1200); changed(); };
+  // Regler oben: Geschwindigkeit der Strompunkte (0 = stehend, Mitte = ×1, rechts = ×10)
+  const dotFromSlider = v => v <= 0 ? 0 : 0.1 * Math.pow(10, v / 50);
+  const sliderFromDot = d => d <= 0 ? 0 : Math.round(50 * Math.log10(d / 0.1));
+  function showDot() {
+    const d = prefs.dotSpeed, t = d === 0 ? 'stehend' : '×' + (d < 1 ? d.toFixed(2).replace(/0$/, '') : d < 10 ? d.toFixed(1).replace(/\.0$/, '') : Math.round(d));
+    $('#dotval').textContent = d === 0 ? '■' : t;
+    $('#speed').title = 'Strompunkte: ' + t + ' (ganz links = stehend)';
+    return t;
+  }
+  $('#speed').oninput = () => {
+    prefs.dotSpeed = dotFromSlider(+$('#speed').value);
+    store.set('schaltwerk.prefs', prefs);
+    toast('Strompunkte: ' + showDot(), 900);
+  };
   $('#palSearch').addEventListener('input', () => buildPalette($('#palSearch').value));
   window.addEventListener('resize', resize);
   if (window.ResizeObserver) {
@@ -4754,7 +4766,7 @@ const EXAMPLES = [
     requestAnimationFrame(frame);            // Zeichenschleife immer zuerst starten
     try { D.setTheme(resolveTheme()); applyTheme(); buildPenbar(); } catch (e) { console.error(e); }
     resize();
-    $('#speed').value = sliderFromSpeed(circ.speed);
+    $('#speed').value = sliderFromDot(prefs.dotSpeed); showDot();
     let ok = false;
     try { ok = await loadFromHash(); } catch (e) { console.error(e); }
     if (!ok) {

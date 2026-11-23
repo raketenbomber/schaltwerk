@@ -765,10 +765,11 @@
           vrange = mx > vrange ? mx : vrange + (mx - vrange) * 0.05;
           scopeDirty = true;
         }
-        const k = 22 * prefs.dotSpeed * dtR;
+        // ×1 ≈ 100 px/s bei 15 mA; max. 7 px pro Bild (halber Punktabstand), sonst wirken die Punkte rückwärts
+        const k = 2.2 * prefs.dotSpeed * dtR;
         for (const e of sim.els) {
           const a = Math.abs(e.cur);
-          e.curPos += a < 1e-7 ? 0 : Math.sign(e.cur) * Math.min(160, Math.log10(1 + a / 1e-6) * 12) * k;
+          if (a >= 1e-7) e.curPos = (e.curPos + Math.sign(e.cur) * Math.min(7, Math.log10(1 + a / 1e-6) * 10 * k)) % 1600;
           if (e.animate) e.animate(dtR);
         }
         dirty = true;
@@ -776,7 +777,7 @@
     }
     if (dirty) { dirty = false; try { render(); } catch (e) { console.error(e); } }
     if (scopeDirty && !$('#bottom').classList.contains('hidden')) { scopeDirty = false; renderScope(); }
-    if (ts - infoT > 200) { infoT = ts; refreshInfo(); $('#simtime').textContent = 't = ' + fmtSI(sim.t, 's'); }
+    if (ts - infoT > 200) { infoT = ts; refreshInfo(); }
   }
 
   function toggleRun(v) {
@@ -1152,8 +1153,6 @@
     sim.dt = settings.dt || 5e-6;
     sim.integ = settings.integ || 'gear';
     circ.speed = settings.speed || 0.001;
-    $('#speed').value = sliderFromSpeed(circ.speed);
-    $('#speed').title = speedLabel();
     selection.clear(); scope.chs = [];
     sim.reset(); clearConsole(); vrange = 5;
     changed(); showInfo(true);
@@ -1253,7 +1252,6 @@
 <div class="field check"><input type="checkbox" id="setVals" ${prefs.showVals ? 'checked' : ''}><label for="setVals">Bauteilwerte anzeigen</label></div>
 <div class="field check"><input type="checkbox" id="setDots" ${prefs.dots ? 'checked' : ''}><label for="setDots">Stromfluss animieren</label></div>
 <div class="field check"><input type="checkbox" id="setGrid" ${prefs.grid ? 'checked' : ''}><label for="setGrid">Raster anzeigen</label></div>
-<div class="field"><label>Geschwindigkeit der Strompunkte</label><input type="range" id="setDs" min="0.1" max="4" step="0.1" value="${prefs.dotSpeed}"></div>
 <p class="ref">Tipp: Für MCU-, SPS- und VPS-Schaltungen Zeitschritt <code>1m</code> und Geschwindigkeit „Echtzeit“; für Analogschaltungen kleine Zeitschritte (z. B. <code>5u</code>).</p>
 <div class="btns" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="preRT">MCU/SPS/VPS: 1 ms, Echtzeit</button><button class="btn" id="preAn">Analog: 5 µs, langsam</button></div>`;
     openDlg({
@@ -1264,8 +1262,8 @@
           if (!(dt > 0 && dt < 1)) { toast('Ungültiger Zeitschritt'); return false; }
           pushUndo();
           sim.dt = dt; sim.integ = $('#setInteg').value;
-          circ.speed = speedFromSlider(+$('#setSp').value); $('#speed').value = $('#setSp').value; $('#speed').title = speedLabel();
-          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked; prefs.dotSpeed = +$('#setDs').value;
+          circ.speed = speedFromSlider(+$('#setSp').value);
+          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked;
           prefs.theme = $('#setTheme').value;
           store.set('schaltwerk.prefs', prefs);
           sim.needAnalyze = true; changed(); applyTheme();
@@ -1295,7 +1293,7 @@
 <li><kbd>R</kbd> drehen, <kbd>F</kbd> spiegeln, <kbd>Entf</kbd> löschen, <kbd>Strg</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> rückgängig/wiederholen, <kbd>Strg</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd>.</li>
 <li>Maus: Rahmen ziehen = Mehrfachauswahl, rechte/mittlere Taste = verschieben, Mausrad = Zoom, <kbd>Shift</kbd>+Rad über Poti = verstellen.</li>
 <li>Touch: ein Finger auf freier Fläche = verschieben, zwei Finger = zoomen. „Bedienen“ sperrt das Verschieben, damit nur Schalter bedient werden.</li></ul>
-<h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss.</li>
+<h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss. Die Geschwindigkeit der Punkte stellst du mit dem Regler ⋯ oben ein (ganz links = stehend, Mitte = normal, rechts = ×10).</li>
 <li>Bauteil auswählen → Infofeld zeigt U, I, P. „∿ U“ / „∿ I“ legt einen Kanal aufs Oszilloskop (bis zu 4).</li></ul>
 <h4>Teilen</h4><ul><li>„🔗 Teilen“ erzeugt einen Link, der die ganze Schaltung enthält. Zusätzlich: Datei speichern (.json), Text-Export, Falstad-Import.</li>
 <li>Deine Schaltung wird automatisch im Browser zwischengespeichert.</li></ul></div>`],
@@ -1378,7 +1376,20 @@
   $('#tbFit').onclick = fitView;
   $('#btnRun').onclick = () => toggleRun();
   $('#btnReset').onclick = resetSim;
-  $('#speed').oninput = () => { circ.speed = speedFromSlider(+$('#speed').value); $('#speed').title = speedLabel(); toast(speedLabel(), 1200); changed(); };
+  // Regler oben: Geschwindigkeit der Strompunkte (0 = stehend, Mitte = ×1, rechts = ×10)
+  const dotFromSlider = v => v <= 0 ? 0 : 0.1 * Math.pow(10, v / 50);
+  const sliderFromDot = d => d <= 0 ? 0 : Math.round(50 * Math.log10(d / 0.1));
+  function showDot() {
+    const d = prefs.dotSpeed, t = d === 0 ? 'stehend' : '×' + (d < 1 ? d.toFixed(2).replace(/0$/, '') : d < 10 ? d.toFixed(1).replace(/\.0$/, '') : Math.round(d));
+    $('#dotval').textContent = d === 0 ? '■' : t;
+    $('#speed').title = 'Strompunkte: ' + t + ' (ganz links = stehend)';
+    return t;
+  }
+  $('#speed').oninput = () => {
+    prefs.dotSpeed = dotFromSlider(+$('#speed').value);
+    store.set('schaltwerk.prefs', prefs);
+    toast('Strompunkte: ' + showDot(), 900);
+  };
   $('#palSearch').addEventListener('input', () => buildPalette($('#palSearch').value));
   window.addEventListener('resize', resize);
   if (window.ResizeObserver) {
@@ -1403,7 +1414,7 @@
     requestAnimationFrame(frame);            // Zeichenschleife immer zuerst starten
     try { D.setTheme(resolveTheme()); applyTheme(); buildPenbar(); } catch (e) { console.error(e); }
     resize();
-    $('#speed').value = sliderFromSpeed(circ.speed);
+    $('#speed').value = sliderFromDot(prefs.dotSpeed); showDot();
     let ok = false;
     try { ok = await loadFromHash(); } catch (e) { console.error(e); }
     if (!ok) {
