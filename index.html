@@ -45,6 +45,7 @@
     <div id="toolbar">
       <button data-tool="select" class="tbtn active" title="Auswählen/Verschieben (Esc)">↖<span>Auswahl</span></button>
       <button data-tool="wire" class="tbtn" title="Draht zeichnen (W)">╱<span>Draht</span></button>
+      <button data-tool="pen" class="tbtn" title="Stift zum Zeichnen und Markieren (P)">✎<span>Stift</span></button>
       <button id="tbParts" class="tbtn" title="Bauteile">＋<span>Bauteile</span></button>
       <button id="tbLock" class="tbtn" title="Bedienmodus: nur Schalter bedienen, nichts verschieben">✋<span>Bedienen</span></button>
       <span class="sep"></span>
@@ -55,6 +56,15 @@
       <span class="sep"></span>
       <button id="tbFit" class="tbtn" title="Alles anzeigen">⤢<span>Ansicht</span></button>
       <button id="tbBottom" class="tbtn" title="Oszilloskop / Konsole">∿<span>Oszi</span></button>
+    </div>
+    <div id="penbar" class="penbar hidden">
+      <div class="pcols"></div>
+      <span class="sep"></span>
+      <button class="pw" data-w="2" title="dünn"><i style="width:4px;height:4px"></i></button>
+      <button class="pw" data-w="4" title="mittel"><i style="width:7px;height:7px"></i></button>
+      <button class="pw" data-w="8" title="dick"><i style="width:11px;height:11px"></i></button>
+      <span class="sep"></span>
+      <button class="pe" data-tool="eraser" title="Radierer: über Zeichnungen wischen (X)">⌫<span>Radierer</span></button>
     </div>
     <div id="info" class="info hidden"></div>
   </div>

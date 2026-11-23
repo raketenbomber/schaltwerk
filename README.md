@@ -7,6 +7,7 @@ Schaltwerk ist ein Schaltungssimulator, der komplett im Browser läuft. Er ist v
 - **VPS (verbindungsprogrammierte Steuerung):** Schützspulen, Schließer/Öffner in aufgelöster Darstellung, Zeitrelais (anzugs- und abfallverzögert), Taster, Not-Aus, Meldeleuchten und Motoren.
 - **Teilen per Link:** Die ganze Schaltung steckt komprimiert im Link, inklusive aller Programme. Es wird kein Server gebraucht.
 - **Falstad-Import:** Falstad-Links (`?ctz=…`) oder Falstad-Text einfügen. Grundbauteile werden übernommen.
+- **Stift** zum Zeichnen und Markieren: 9 Farben plus eigene Farbe, 3 Strichstärken, Radierer. Zeichnungen werden beim Teilen mitgespeichert.
 - Oszilloskop mit 4 Kanälen, serielle Konsole, Rückgängig/Wiederholen, Kopieren/Einfügen, automatisches Zwischenspeichern
 - Läuft auf **Desktop und Handy**: Touch-Bedienung, Pinch-Zoom und ein Bedienmodus zum reinen Schalten
 - Schaltzeichen nach DIN/IEC (umschaltbar auf ANSI)
@@ -45,6 +46,7 @@ Es gibt keine Installation und keinen Build-Schritt. Nötig ist nur ein aktuelle
 | Bauteil platzieren | In der Palette wählen und auf der Fläche aufziehen bzw. klicken | Wählen und aufziehen bzw. antippen |
 | Verbinden | Enden auf denselben Rasterpunkt legen | ebenso |
 | Draht | Werkzeug „Draht“ oder <kbd>W</kbd> | „Draht“ |
+| Stift / Radierer | <kbd>P</kbd> / <kbd>X</kbd> | „Stift“, dann Farbe und Stärke wählen |
 | Auswählen / Verschieben | Klicken / Ziehen, Rahmen ziehen = Mehrfachauswahl | Antippen / Ziehen |
 | Eigenschaften / Programm | Doppelklick oder <kbd>E</kbd> | Lange drücken |
 | Schalter / Taster bedienen | Klicken (Taster: gedrückt halten) | Antippen (Taster: halten) |

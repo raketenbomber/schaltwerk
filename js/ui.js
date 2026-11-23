@@ -16,7 +16,7 @@
   const sim = new Sim();
   El.sim = sim;
   const circ = { speed: 0.001 };                // Schaltungs-Einstellungen (werden gespeichert)
-  const prefs = Object.assign({ showV: true, showVals: true, dots: true, sym: 'din', dotSpeed: 1, grid: true }, store.get('schaltwerk.prefs', {}));
+  const prefs = Object.assign({ showV: true, showVals: true, dots: true, sym: 'din', dotSpeed: 1, grid: true, penColor: '#ff5252', penW: 4 }, store.get('schaltwerk.prefs', {}));
   const view = { s: 1.4, ox: 40, oy: 40 };
   let running = true, tool = 'select', placeEntry = null, lock = false;
   const selection = new Set();
@@ -131,8 +131,12 @@
     tool = t;
     if (t !== 'place') { placeEntry = null; ghost = null; $$('.pitem').forEach(x => x.classList.remove('active')); }
     if (t !== 'select') { lock = false; $('#tbLock').classList.remove('active'); }
-    $$('#toolbar [data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
-    cv.style.cursor = t === 'select' ? 'default' : 'crosshair';
+    $$('#toolbar [data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t || (t === 'eraser' && b.dataset.tool === 'pen')));
+    const pen = t === 'pen' || t === 'eraser';
+    $('#penbar').classList.toggle('hidden', !pen);
+    document.body.classList.toggle('pen-on', pen);
+    $('#penbar .pe').classList.toggle('active', t === 'eraser');
+    cv.style.cursor = t === 'select' ? 'default' : t === 'eraser' ? 'cell' : 'crosshair';
     markDirty();
   }
 
@@ -226,6 +230,11 @@
     } else if (ghost && tool === 'place') {
       ctx.globalAlpha = 0.45; D.sel = true; try { ghost.draw(); } catch (e) { } D.sel = false; ctx.globalAlpha = 1;
     }
+    if (drag && drag.k === 'ink' && drag.pts.length) {
+      ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = prefs.penColor; ctx.fillStyle = prefs.penColor; ctx.lineWidth = prefs.penW;
+      if (drag.pts.length === 1) { ctx.beginPath(); ctx.arc(drag.pts[0][0], drag.pts[0][1], prefs.penW / 2, 0, 7); ctx.fill(); } else strokeInk(ctx, drag.pts);
+      ctx.restore();
+    }
     if (drag && drag.k === 'box') {
       ctx.strokeStyle = '#4fc3ff'; ctx.lineWidth = 1 / view.s; ctx.setLineDash([4 / view.s, 3 / view.s]);
       ctx.fillStyle = 'rgba(79,195,255,0.08)';
@@ -247,6 +256,8 @@
     else if (sim.warn) h += `<div class="warn">${esc(sim.warn)}</div>`;
     if (tool === 'place' && placeEntry) h += `<div class="mode">Platzieren: ${esc(placeEntry.label)} – ${ELS[placeEntry.type].kind === 'fixed' || ELS[placeEntry.type].kind === 'text' ? 'antippen' : 'aufziehen oder antippen'} (Esc = Ende)</div>`;
     if (tool === 'wire') h += `<div class="mode">Draht: vom Start- zum Endpunkt ziehen (Esc = Ende)</div>`;
+    if (tool === 'pen') h += `<div class="mode">Stift: frei zeichnen · zwei Finger = zoomen (Esc = Ende)</div>`;
+    if (tool === 'eraser') h += `<div class="mode">Radierer: über Zeichnungen wischen</div>`;
     if (lock) h += `<div class="mode">Bedienmodus – nur Schalter/Taster bedienen</div>`;
     if (lagging) h += `<div class="warn">Simulation kommt nicht hinterher – Geschwindigkeit reduzieren</div>`;
     if (st._h !== h) { st.innerHTML = h; st._h = h; }
@@ -363,6 +374,8 @@
     const [wx, wy] = toWorld(sx, sy);
     const touch = e.pointerType !== 'mouse';
     if (e.button === 1 || e.button === 2) { drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, touch }; return; }
+    if (tool === 'pen') { drag = { k: 'ink', pts: [[wx, wy]], sx, sy, touch }; markDirty(); return; }
+    if (tool === 'eraser') { drag = { k: 'erase', snap: snapshot(), n: 0, sx, sy, touch }; eraseAt(wx, wy, drag); return; }
     if ((tool === 'place' || tool === 'wire') && !lock) {
       const x = snap(wx), y = snap(wy);
       drag = { k: 'place', x, y, cx: x, cy: y, sx, sy, moved: false, touch };
@@ -428,6 +441,12 @@
     }
     const far = Math.hypot(sx - drag.sx, sy - drag.sy) > (drag.touch ? 9 : 4);
     switch (drag.k) {
+      case 'ink': {
+        const l = drag.pts[drag.pts.length - 1];
+        if (Math.hypot(wx - l[0], wy - l[1]) * view.s > 2) { drag.pts.push([wx, wy]); markDirty(); }
+        break;
+      }
+      case 'erase': eraseAt(wx, wy, drag); break;
       case 'pan':
         if (far) drag.tap = false;
         view.ox = drag.ox + sx - drag.sx; view.oy = drag.oy + sy - drag.sy; markDirty(); break;
@@ -464,6 +483,17 @@
     if (!drag) return;
     const d = drag; drag = null;
     switch (d.k) {
+      case 'ink': {
+        const r = v => Math.round(v * 2) / 2;
+        const x0 = r(d.pts[0][0]), y0 = r(d.pts[0][1]);
+        const pts = [];
+        for (const [x, y] of simplify(d.pts, 0.8 / view.s)) pts.push(r(x - x0), r(y - y0));
+        pushUndo();
+        sim.els.push(new ELS.ink(x0, y0, x0, y0, { pts, color: prefs.penColor, w: prefs.penW }));
+        changed();
+        break;
+      }
+      case 'erase': if (d.n) pushUndo(d.snap); break;
       case 'place': {
         const type = tool === 'wire' ? 'wire' : placeEntry && placeEntry.type;
         if (!type) break;
@@ -519,6 +549,46 @@
     zoomAt(sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
   }, { passive: false });
 
+  // ---------- Stift ----------
+  function eraseAt(wx, wy, d) {
+    const tol = (d.touch ? 14 : 8) / view.s;
+    const before = sim.els.length;
+    sim.els = sim.els.filter(e => !(e.type === 'ink' && e.hitDist(wx, wy) <= tol));
+    if (sim.els.length !== before) { d.n += before - sim.els.length; selection.forEach(e => { if (!sim.els.includes(e)) selection.delete(e); }); markDirty(); }
+  }
+  // Ramer-Douglas-Peucker
+  function simplify(pts, eps) {
+    if (pts.length < 3) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const st = [[0, pts.length - 1]];
+    while (st.length) {
+      const [a, b] = st.pop(); let md = 0, mi = -1;
+      for (let i = a + 1; i < b; i++) { const dd = segDist(pts[i][0], pts[i][1], pts[a][0], pts[a][1], pts[b][0], pts[b][1]); if (dd > md) { md = dd; mi = i; } }
+      if (md > eps) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+    }
+    return pts.filter((p, i) => keep[i]);
+  }
+  const PEN_COLORS = ['#ff5252', '#ff9800', '#ffeb3b', '#4caf50', '#29b6f6', '#7c4dff', '#ff4081', '#ffffff', '#9e9e9e'];
+  function buildPenbar() {
+    const box = $('#penbar .pcols');
+    box.innerHTML = PEN_COLORS.map(c => `<button class="pc" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('') +
+      `<label class="pc" title="Eigene Farbe" style="background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red);position:relative;overflow:hidden"><input type="color" id="penCustom" style="opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer"></label>`;
+    const upd = () => {
+      $$('#penbar .pc[data-c]').forEach(b => b.classList.toggle('active', b.dataset.c === prefs.penColor));
+      $$('#penbar .pw').forEach(b => b.classList.toggle('active', +b.dataset.w === prefs.penW));
+    };
+    $$('#penbar .pc[data-c]').forEach(b => b.onclick = () => { prefs.penColor = b.dataset.c; store.set('schaltwerk.prefs', prefs); upd(); setTool('pen'); });
+    $('#penCustom').value = prefs.penColor;
+    $('#penCustom').oninput = e => { prefs.penColor = e.target.value; store.set('schaltwerk.prefs', prefs); upd(); setTool('pen'); };
+    $$('#penbar .pw').forEach(b => b.onclick = () => { prefs.penW = +b.dataset.w; store.set('schaltwerk.prefs', prefs); upd(); setTool('pen'); });
+    $('#penbar .pe').onclick = () => setTool(tool === 'eraser' ? 'pen' : 'eraser');
+    upd();
+  }
+  function clearInk() {
+    if (!sim.els.some(e => e.type === 'ink')) return toast('Keine Zeichnungen vorhanden');
+    pushUndo(); sim.els = sim.els.filter(e => e.type !== 'ink'); selection.clear(); changed(); showInfo(true);
+  }
+
   // ---------- Tastatur ----------
   window.addEventListener('keydown', e => {
     const tg = e.target;
@@ -537,6 +607,8 @@
     else if (k === 'r' && !mod) rotateSel();
     else if (k === 'f' && !mod) flipSel();
     else if (k === 'w' && !mod) setTool('wire');
+    else if (k === 'p' && !mod) setTool('pen');
+    else if (k === 'x' && !mod) setTool('eraser');
     else if (k === 'escape') { setTool('select'); selection.clear(); showInfo(true); closeMenu(); }
     else if (k === ' ') { e.preventDefault(); toggleRun(); }
     else if (k === 'e' && selection.size === 1) openEditor([...selection][0]);
@@ -625,7 +697,7 @@
       if (el.click && !C.momentary) h += '<button data-a="click">⇄ Umschalten</button>';
       if (el.kind !== 'text') h += '<button data-a="rot">⟳ Drehen</button>';
       if (el.kind === 'fixed') h += '<button data-a="flip">⇅ Spiegeln</button>';
-      if (el.kind !== 'text' && !el.isGround && !el.isWire && el.type !== 'mcu' && el.type !== 'plc') h += '<button data-a="sv">∿ U</button><button data-a="si">∿ I</button>';
+      if (el.kind !== 'text' && el.kind !== 'ink' && !el.isGround && !el.isWire && el.type !== 'mcu' && el.type !== 'plc') h += '<button data-a="sv">∿ U</button><button data-a="si">∿ I</button>';
       h += '<button data-a="del">🗑</button></div>';
     }
     box.innerHTML = h;
@@ -897,7 +969,8 @@
         S('Rückgängig', 'Strg+Z', undo), S('Wiederholen', 'Strg+Y', redo), '-',
         S('Ausschneiden', 'Strg+X', () => copySel(true)), S('Kopieren', 'Strg+C', () => copySel(false)), S('Einfügen', 'Strg+V', paste),
         S('Duplizieren', 'Strg+D', () => { copySel(false); paste(); }), S('Löschen', 'Entf', deleteSel), '-',
-        S('Drehen', 'R', rotateSel), S('Spiegeln / Richtung tauschen', 'F', flipSel), S('Alles auswählen', 'Strg+A', selectAll)];
+        S('Drehen', 'R', rotateSel), S('Spiegeln / Richtung tauschen', 'F', flipSel), S('Alles auswählen', 'Strg+A', selectAll), '-',
+        S('Stift', 'P', () => setTool('pen')), S('Radierer', 'X', () => setTool('eraser')), S('Alle Zeichnungen löschen', '', clearInk)];
       case 'sim': return [
         S(running ? 'Anhalten' : 'Starten', 'Leertaste', () => toggleRun()), S('Zurücksetzen', '', resetSim), '-',
         S('Einstellungen …', '', settingsDlg), S('Oszilloskop / Konsole', '', () => openBottom())];
@@ -1079,7 +1152,8 @@
 <h4>Bauteile platzieren</h4><ul>
 <li>Bauteil in der Palette wählen, dann auf der Arbeitsfläche <b>aufziehen</b> (Zweipole wie Widerstand, Draht) oder <b>antippen</b> (ICs, Transistoren, MCU, SPS).</li>
 <li>Anschlüsse sind verbunden, wenn ihre Enden auf <b>demselben Rasterpunkt</b> liegen. Offene Enden werden rot markiert.</li>
-<li>Draht-Werkzeug (<kbd>W</kbd>) bleibt aktiv, bis du <kbd>Esc</kbd> drückst oder „Auswahl“ wählst.</li></ul>
+<li>Draht-Werkzeug (<kbd>W</kbd>) bleibt aktiv, bis du <kbd>Esc</kbd> drückst oder „Auswahl“ wählst.</li>
+<li>Stift (<kbd>P</kbd>): Notizen und Markierungen in 9 Farben + eigener Farbe, drei Strichstärken, Radierer (<kbd>X</kbd>). Zeichnungen lassen sich wie Bauteile auswählen, verschieben und löschen und werden beim Teilen mitgespeichert.</li></ul>
 <h4>Bearbeiten</h4><ul>
 <li>Antippen = auswählen; Schalter/Taster werden dabei betätigt. Ziehen = verschieben. Endpunkte eines ausgewählten Zweipols ziehen = Länge/Richtung ändern.</li>
 <li>Doppelklick bzw. <b>lange drücken</b> = Eigenschaften bzw. Programm bearbeiten.</li>
@@ -1150,7 +1224,7 @@
   // ---------- Start ----------
   async function init() {
     requestAnimationFrame(frame);            // Zeichenschleife immer zuerst starten
-    try { buildPalette(); } catch (e) { console.error(e); }
+    try { buildPalette(); buildPenbar(); } catch (e) { console.error(e); }
     resize();
     $('#speed').value = sliderFromSpeed(circ.speed);
     let ok = false;

@@ -1262,4 +1262,50 @@ class ContactNC extends Contact { static defaults() { return { ref: 'K1', num: '
 ContactNC.title = 'Öffner (Hilfskontakt)'; ContactNC.nc = true; ContactNC.props = ContactNO.props;
 regEl('contactnc', ContactNC);
 
+/* ===================== Freihand-Zeichnung (Stift) ===================== */
+class Ink extends El {
+  static get kind() { return 'ink'; }
+  static defaults() { return { pts: [], color: '#ff5252', w: 3 }; }
+  getPts() { return []; }
+  pointsAbs() { const a = this.p.pts, o = []; for (let i = 0; i < a.length; i += 2) o.push([this.x1 + a[i], this.y1 + a[i + 1]]); return o; }
+  bbox() {
+    let b = [this.x1, this.y1, this.x1, this.y1];
+    for (const [x, y] of this.pointsAbs()) b = [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)];
+    const w = (+this.p.w || 3) / 2 + 2;
+    return [b[0] - w, b[1] - w, b[2] + w, b[3] + w];
+  }
+  hitDist(x, y) {
+    const q = this.pointsAbs();
+    if (q.length === 1) return Math.hypot(x - q[0][0], y - q[0][1]) - this.p.w / 2;
+    let d = 1e9;
+    for (let i = 1; i < q.length; i++) d = Math.min(d, segDist(x, y, q[i - 1][0], q[i - 1][1], q[i][0], q[i][1]));
+    return Math.max(0, d - this.p.w / 2);
+  }
+  move(dx, dy) { this.x1 += dx; this.y1 += dy; this.x2 += dx; this.y2 += dy; }
+  rotate() { const a = this.p.pts; for (let i = 0; i < a.length; i += 2) { const x = a[i]; a[i] = -a[i + 1]; a[i + 1] = x; } }
+  flip() { const a = this.p.pts; for (let i = 0; i < a.length; i += 2) a[i] = -a[i]; }
+  draw() {
+    const q = this.pointsAbs(), ctx = D.ctx;
+    if (!q.length) return;
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    if (D.sel) { ctx.strokeStyle = 'rgba(79,195,255,0.45)'; ctx.lineWidth = +this.p.w + 6; strokeInk(ctx, q); }
+    ctx.strokeStyle = this.p.color; ctx.fillStyle = this.p.color; ctx.lineWidth = +this.p.w;
+    if (q.length === 1) { ctx.beginPath(); ctx.arc(q[0][0], q[0][1], this.p.w / 2, 0, 7); ctx.fill(); }
+    else strokeInk(ctx, q);
+    ctx.restore();
+  }
+  info() { return [['Punkte', String(this.p.pts.length / 2)], ['Farbe', this.p.color]]; }
+}
+function strokeInk(ctx, q) {
+  ctx.beginPath(); ctx.moveTo(q[0][0], q[0][1]);
+  if (q.length === 2) ctx.lineTo(q[1][0], q[1][1]);
+  for (let i = 1; i < q.length - 1; i++) { const mx = (q[i][0] + q[i + 1][0]) / 2, my = (q[i][1] + q[i + 1][1]) / 2; ctx.quadraticCurveTo(q[i][0], q[i][1], mx, my); }
+  if (q.length > 2) ctx.lineTo(q[q.length - 1][0], q[q.length - 1][1]);
+  ctx.stroke();
+}
+Ink.prototype.noConn = true; Ink.title = 'Zeichnung (Stift)';
+Ink.props = [{ k: 'color', l: 'Farbe', t: 'color' }, { k: 'w', l: 'Strichstärke (px)' }];
+regEl('ink', Ink);
+
 if (typeof module !== 'undefined') module.exports = { ELS, El, D };
