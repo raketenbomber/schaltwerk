@@ -6,6 +6,7 @@
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const setURL = url => { try { history.replaceState(null, '', url); } catch (e) { /* z. B. Vorschau/Sandbox */ } };
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
@@ -544,6 +545,10 @@
   // ---------- Simulation ----------
   let lastTs = 0, stepAcc = 0, lagging = false, infoT = 0, scopeDirty = false;
   function frame(ts) {
+    try { frameInner(ts); } catch (e) { console.error(e); }
+    requestAnimationFrame(frame);
+  }
+  function frameInner(ts) {
     const dtR = Math.min(0.1, lastTs ? (ts - lastTs) / 1000 : 0);
     lastTs = ts;
     if (running) {
@@ -578,10 +583,9 @@
         dirty = true;
       } else if (!dirty) { /* Fehler: nur bei Änderung zeichnen */ }
     }
-    if (dirty) { dirty = false; render(); }
+    if (dirty) { dirty = false; try { render(); } catch (e) { console.error(e); } }
     if (scopeDirty && !$('#bottom').classList.contains('hidden')) { scopeDirty = false; renderScope(); }
     if (ts - infoT > 200) { infoT = ts; refreshInfo(); $('#simtime').textContent = 't = ' + fmtSI(sim.t, 's'); }
-    requestAnimationFrame(frame);
   }
 
   function toggleRun(v) {
@@ -959,12 +963,12 @@
     else closeBottom();
     setTimeout(fitView, 80);
     toggleRun(true);
-    history.replaceState(null, '', location.pathname + location.search);
+    setURL(location.pathname + location.search);
   }
   function newCircuit() {
     openDlg({
       title: 'Neue Schaltung', body: '<p>Aktuelle Schaltung verwerfen? (Rückgängig ist möglich.)</p>',
-      buttons: [{ label: 'Abbrechen' }, { label: 'Neu', pri: true, fn: () => { applyCircuit({ e: [], s: { dt: 5e-6, speed: 0.001 } }); history.replaceState(null, '', location.pathname); } }],
+      buttons: [{ label: 'Abbrechen' }, { label: 'Neu', pri: true, fn: () => { applyCircuit({ e: [], s: { dt: 5e-6, speed: 0.001 } }); setURL(location.pathname); } }],
     });
   }
   function download(name, data, type) {
@@ -999,7 +1003,7 @@
   }
   async function shareDlg() {
     const url = await shareURL();
-    history.replaceState(null, '', url);
+    setURL(url);
     const local = location.protocol === 'file:';
     openDlg({
       title: 'Schaltung teilen',
@@ -1126,6 +1130,10 @@
   $('#speed').oninput = () => { circ.speed = speedFromSlider(+$('#speed').value); $('#speed').title = speedLabel(); toast(speedLabel(), 1200); changed(); };
   $('#palSearch').addEventListener('input', () => buildPalette($('#palSearch').value));
   window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    let first = true;
+    new ResizeObserver(() => { const hadNone = W < 5 || H < 5; resize(); if ((first || hadNone) && W > 5 && H > 5 && sim.els.length) fitView(); first = false; }).observe($('#stage'));
+  }
   window.addEventListener('hashchange', () => loadFromHash());
 
   async function loadFromHash() {
@@ -1141,18 +1149,25 @@
 
   // ---------- Start ----------
   async function init() {
-    buildPalette();
+    requestAnimationFrame(frame);            // Zeichenschleife immer zuerst starten
+    try { buildPalette(); } catch (e) { console.error(e); }
     resize();
     $('#speed').value = sliderFromSpeed(circ.speed);
-    if (await loadFromHash()) { }
-    else {
+    let ok = false;
+    try { ok = await loadFromHash(); } catch (e) { console.error(e); }
+    if (!ok) {
       const saved = store.get('schaltwerk.autosave', null);
-      if (saved && saved.e && saved.e.length) { try { applyCircuit(saved, { keepUndo: true }); } catch (e) { loadExample(0); } }
-      else loadExample(0);
+      try {
+        if (saved && saved.e && saved.e.length) applyCircuit(saved, { keepUndo: true });
+        else loadExample(0);
+      } catch (e) { console.error(e); try { loadExample(0); } catch (e2) { console.error(e2); } }
     }
     undoStack.length = 0;
-    requestAnimationFrame(frame);
+    setTimeout(() => { resize(); if (sim.els.length) fitView(); }, 300);
   }
+  // Fehler sichtbar machen statt leerer Fläche
+  window.addEventListener('error', e => { try { toast('Fehler: ' + (e.message || e), 6000); } catch (x) { } });
+  window.addEventListener('unhandledrejection', e => { try { toast('Fehler: ' + ((e.reason && e.reason.message) || e.reason), 6000); } catch (x) { } });
   window.SW = { sim, view, toWorld, selection };
   init();
 })();
