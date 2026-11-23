@@ -11,6 +11,8 @@ Schaltwerk ist ein Schaltungssimulator, der komplett im Browser läuft. Er ist v
 - Oszilloskop mit 4 Kanälen, serielle Konsole, Rückgängig/Wiederholen, Kopieren/Einfügen, automatisches Zwischenspeichern
 - Läuft auf **Desktop und Handy**: Touch-Bedienung, Pinch-Zoom und ein Bedienmodus zum reinen Schalten
 - Schaltzeichen nach DIN/IEC (umschaltbar auf ANSI)
+- **Helles und dunkles Design**: folgt automatisch der Windows- bzw. System-Einstellung, umschaltbar über ☀️/🌙 oder <kbd>Strg</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>
+- **Windows-Bedienung**: Rechtsklick-Kontextmenü, Strg-Tastenkürzel, F1/F2/F5, Pfeiltasten, Tab, <kbd>Strg</kbd>+Ziehen zum Kopieren. Alle Kürzel zeigt <kbd>F1</kbd>.
 
 > Alles läuft lokal im Browser. Es werden keine Daten an einen Server geschickt.
 
@@ -53,7 +55,12 @@ Es gibt keine Installation und keinen Build-Schritt. Nötig ist nur ein aktuelle
 | Drehen / Spiegeln / Löschen | <kbd>R</kbd> / <kbd>F</kbd> / <kbd>Entf</kbd> | Werkzeugleiste |
 | Rückgängig / Wiederholen | <kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Strg</kbd>+<kbd>Y</kbd> | Werkzeugleiste |
 | Zoom / Ansicht verschieben | Mausrad / rechte Maustaste ziehen | Zwei Finger / ein Finger auf freier Fläche |
-| Start / Stopp | <kbd>Leertaste</kbd> | ⏸-Knopf |
+| Start / Stopp | <kbd>Leertaste</kbd> / <kbd>F5</kbd> | ⏸-Knopf |
+| Kontextmenü | Rechtsklick | – |
+| Kopie verschieben | <kbd>Strg</kbd>+Ziehen | Duplizieren |
+| Fein verschieben | Pfeiltasten (mit <kbd>Shift</kbd> 4 Raster) | – |
+| Hell / Dunkel | <kbd>Strg</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> | ☀️/🌙-Knopf |
+| Alle Tastenkürzel | <kbd>F1</kbd> | Menü → Hilfe |
 
 Farben: **grün** = positive Spannung, **rot** = negative Spannung, **gelbe Punkte** = Stromfluss. Offene Anschlüsse werden rot umrandet.
 

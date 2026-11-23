@@ -259,7 +259,7 @@ class MCU extends El {
   }
   body(ctx, T) {
     const fg = D.fg();
-    D.rect(-48, -128, 96, 256, fg, 2, '#14202b');
+    D.rect(-48, -128, 96, 256, fg, 2, D.colChip);
     ctx.beginPath(); ctx.arc(0, -128, 9, 0, Math.PI); ctx.strokeStyle = fg; ctx.lineWidth = 1.5; ctx.stroke();
     for (let i = 0; i < 16; i++) {
       const left = i < 8, y = -112 + (i % 8) * 32, x = left ? -48 : 48;
@@ -267,17 +267,17 @@ class MCU extends El {
       const io = i < MCU_IO;
       const on = io && this.mode[i] === 'out' && this.outV[i] > 0.1;
       const mx = left ? -40 : 40;
-      if (io) D.circle(mx, y, 3.5, null, 0, on ? `rgba(255,170,40,${0.35 + 0.65 * this.outV[i] / 5})` : this.mode[i] === 'out' ? '#3a2a12' : '#1d2a36');
-      T(MCU_PIN_NAMES[i], left ? -26 : 26, y, { size: 10, mono: true, color: i >= 14 ? '#ff9e80' : '#b9c7d6' });
+      if (io) D.circle(mx, y, 3.5, null, 0, on ? `rgba(255,170,40,${0.35 + 0.65 * this.outV[i] / 5})` : this.mode[i] === 'out' ? '#3a2a12' : D.colOff);
+      T(MCU_PIN_NAMES[i], left ? -26 : 26, y, { size: 10, mono: true, color: i >= 14 ? D.colAcc : D.colPin });
     }
     // eingebaute LED (D13)
     const on13 = this.mode[11] === 'out' && this.outV[11] > 2;
     D.rect(-8, 92, 16, 9, null, 0, on13 ? '#ffb300' : '#3b2f12');
     if (on13) D.glow(0, 96, 18, 'rgba(255,180,0,A)', 0.8);
-    T('L', 0, 110, { size: 8, color: '#7f8b99' });
+    T('L', 0, 110, { size: 8, color: D.colMut });
     T('MCU', 0, -88, { bold: true, size: 14 });
-    T(this.p.name || '', 0, -70, { size: 11, color: '#ffd479' });
-    T(this.err ? '⚠ FEHLER' : this.halted ? 'beendet' : 'RUN', 0, 70, { size: 10, bold: true, color: this.err ? '#ff6b6b' : '#5ee28a' });
+    T(this.p.name || '', 0, -70, { size: 11, color: D.colName });
+    T(this.err ? '⚠ FEHLER' : this.halted ? 'beendet' : 'RUN', 0, 70, { size: 10, bold: true, color: this.err ? '#ff6b6b' : (D.theme === 'light' ? '#188a42' : '#5ee28a') });
   }
   draw() { this.drawFixed(); }
   info() {

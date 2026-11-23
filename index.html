@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="de">
+<html lang="de" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -7,6 +7,7 @@
 <meta name="description" content="Schaltungssimulator im Browser: Analogtechnik, Digitaltechnik, Arduino-ähnlicher Mikrocontroller, SPS mit Strukturiertem Text und VPS mit Relais, Schützen und Zeitrelais. Schaltungen per Link teilen.">
 <meta name="theme-color" content="#0f141a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f141a'/%3E%3Cpath d='M18 3 7 18h7l-2 11 11-15h-7z' fill='%23ffd54f'/%3E%3C/svg%3E">
+<script>try{var t=JSON.parse(localStorage.getItem("schaltwerk.prefs")||"{}").theme||"auto";if(t==="auto")t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark";document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -16,16 +17,18 @@
     <button class="mbtn only-mobile" data-menu="all">☰ Menü</button>
     <button class="mbtn desk" data-menu="file">Datei</button>
     <button class="mbtn desk" data-menu="edit">Bearbeiten</button>
+    <button class="mbtn desk" data-menu="view">Ansicht</button>
     <button class="mbtn desk" data-menu="sim">Simulation</button>
     <button class="mbtn" data-menu="examples">Beispiele</button>
     <button class="mbtn desk" data-menu="help">Hilfe</button>
   </nav>
   <div class="simctl">
-    <button id="btnRun" class="ibtn run" title="Start/Stopp (Leertaste)">⏸</button>
-    <button id="btnReset" class="ibtn" title="Zurücksetzen">⟲</button>
+    <button id="btnRun" class="ibtn run" title="Start/Stopp (Leertaste / F5)">⏸</button>
+    <button id="btnReset" class="ibtn" title="Zurücksetzen (Shift+F5)">⟲</button>
     <input id="speed" type="range" min="0" max="100" step="1" title="Simulationsgeschwindigkeit">
     <span id="simtime" class="mono">t = 0 s</span>
-    <button id="btnShare" class="ibtn share" title="Link zum Teilen">🔗<span class="lbl"> Teilen</span></button>
+    <button id="btnTheme" class="ibtn" title="Hell/Dunkel umschalten (Strg+Shift+L)">🌙</button>
+    <button id="btnShare" class="ibtn share" title="Link zum Teilen (Strg+L)">🔗<span class="lbl"> Teilen</span></button>
   </div>
 </header>
 
@@ -34,7 +37,7 @@
 <main id="main">
   <aside id="palette">
     <div class="palhead">
-      <input id="palSearch" type="search" placeholder="Bauteil suchen …" autocomplete="off">
+      <input id="palSearch" type="search" placeholder="Bauteil suchen … (Strg+F)" autocomplete="off">
       <button id="palClose" class="ibtn only-mobile" title="Schließen">✕</button>
     </div>
     <div id="palList"></div>
@@ -43,19 +46,19 @@
     <canvas id="cv"></canvas>
     <div id="status" class="status"></div>
     <div id="toolbar">
-      <button data-tool="select" class="tbtn active" title="Auswählen/Verschieben (Esc)">↖<span>Auswahl</span></button>
+      <button data-tool="select" class="tbtn active" title="Auswählen/Verschieben (Esc / V)">↖<span>Auswahl</span></button>
       <button data-tool="wire" class="tbtn" title="Draht zeichnen (W)">╱<span>Draht</span></button>
       <button data-tool="pen" class="tbtn" title="Stift zum Zeichnen und Markieren (P)">✎<span>Stift</span></button>
       <button id="tbParts" class="tbtn" title="Bauteile">＋<span>Bauteile</span></button>
-      <button id="tbLock" class="tbtn" title="Bedienmodus: nur Schalter bedienen, nichts verschieben">✋<span>Bedienen</span></button>
+      <button id="tbLock" class="tbtn" title="Bedienmodus: nur Schalter bedienen, nichts verschieben (B)">✋<span>Bedienen</span></button>
       <span class="sep"></span>
       <button id="tbRot" class="tbtn" title="Drehen (R)">⟳<span>Drehen</span></button>
       <button id="tbDel" class="tbtn" title="Löschen (Entf)">🗑<span>Löschen</span></button>
       <button id="tbUndo" class="tbtn" title="Rückgängig (Strg+Z)">↶<span>Zurück</span></button>
       <button id="tbRedo" class="tbtn" title="Wiederholen (Strg+Y)">↷<span>Vor</span></button>
       <span class="sep"></span>
-      <button id="tbFit" class="tbtn" title="Alles anzeigen">⤢<span>Ansicht</span></button>
-      <button id="tbBottom" class="tbtn" title="Oszilloskop / Konsole">∿<span>Oszi</span></button>
+      <button id="tbFit" class="tbtn" title="Alles anzeigen (Strg+0)">⤢<span>Ansicht</span></button>
+      <button id="tbBottom" class="tbtn" title="Oszilloskop / Konsole (O)">∿<span>Oszi</span></button>
     </div>
     <div id="penbar" class="penbar hidden">
       <div class="pcols"></div>

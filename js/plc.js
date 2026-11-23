@@ -425,24 +425,24 @@ class PLC extends El {
   termCurrent(k) { return this.ic[k] || 0; }
   body(ctx, T) {
     const fg = D.fg();
-    D.rect(-160, -48, 320, 96, fg, 2, '#1a2530');
-    D.rect(-160, -48, 320, 14, null, 0, '#24384a');
+    D.rect(-160, -48, 320, 96, fg, 2, D.colChip);
+    D.rect(-160, -48, 320, 14, null, 0, D.colChip2);
     const lbl = ['L+', 'M', 'I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7', 'Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7', 'AI0', 'AI1'];
     for (let i = 0; i < 20; i++) {
       const top = i < 10, x = -144 + (i % 10) * 32;
       this.lead(i, x, top ? -48 : 48);
-      T(lbl[i], x, top ? -40 : 40, { size: 8.5, mono: true, color: i < 2 ? '#ffb4a2' : i >= 18 ? '#ffcc80' : '#b9c7d6' });
+      T(lbl[i], x, top ? -40 : 40, { size: 8.5, mono: true, color: i < 2 ? D.colAcc : i >= 18 ? D.colAcc : D.colPin });
       let on = false;
       if (i >= 2 && i < 10) on = this.IO.I[i - 2];
       if (i >= 10 && i < 18) on = this.IO.Q[i - 10] && this.powered;
-      if (i >= 2 && i < 18) D.circle(x, top ? -24 : 24, 4, null, 0, on ? '#4cff7a' : '#203126');
+      if (i >= 2 && i < 18) D.circle(x, top ? -24 : 24, 4, null, 0, on ? (D.theme === 'light' ? '#1fbf4f' : '#4cff7a') : (D.theme === 'light' ? '#cfdcd2' : '#203126'));
     }
     const st = this.err ? 'FEHLER' : !this.powered ? 'AUS (keine 24 V)' : this.p.run ? 'RUN' : 'STOP';
     D.circle(-140, 0, 5, null, 0, this.err ? '#ff5252' : this.powered && this.p.run ? '#4cff7a' : this.powered ? '#ffb300' : '#333');
-    T(st, -128, 0, { size: 10, bold: true, align: 'left', color: this.err ? '#ff6b6b' : '#cfe' });
+    T(st, -128, 0, { size: 10, bold: true, align: 'left', color: this.err ? '#ff6b6b' : D.colText });
     T('SPS', 0, -4, { bold: true, size: 16 });
-    T((this.p.name || '') + '  · ST · Zyklus ' + this.p.cycle + ' ms', 0, 12, { size: 9.5, color: '#9fb0c2' });
-    T('AI: ' + this.IO.IW[0] + ' / ' + this.IO.IW[1], 140, 0, { size: 9, align: 'right', color: '#9fb0c2', mono: true });
+    T((this.p.name || '') + '  · ST · Zyklus ' + this.p.cycle + ' ms', 0, 12, { size: 9.5, color: D.colVal });
+    T('AI: ' + this.IO.IW[0] + ' / ' + this.IO.IW[1], 140, 0, { size: 9, align: 'right', color: D.colVal, mono: true });
   }
   draw() { this.drawFixed(); }
   info() {

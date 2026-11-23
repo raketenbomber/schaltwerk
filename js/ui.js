@@ -177,12 +177,12 @@
   function render() {
     if (sim.needAnalyze) { try { sim.analyze(); } catch (e) { console.error(e); } }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0f141a'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = D.bg; ctx.fillRect(0, 0, W, H);
     ctx.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.ox, dpr * view.oy);
     // Raster
     if (prefs.grid && view.s * GRID > 7) {
       const [x0, y0] = toWorld(0, 0), [x1, y1] = toWorld(W, H);
-      ctx.fillStyle = '#243040';
+      ctx.fillStyle = D.grid;
       const st = view.s * GRID > 14 ? GRID : GRID * 2;
       const r = 1.1 / view.s;
       for (let x = Math.floor(x0 / st) * st; x <= x1; x += st)
@@ -199,8 +199,8 @@
       for (const [k, n] of sim.ptCount) {
         if (n === 2) continue;
         const [x, y] = k.split(',').map(Number);
-        if (n === 1) { ctx.fillStyle = '#0f141a'; ctx.strokeStyle = '#e57373'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.stroke(); }
-        else { ctx.fillStyle = '#c3cbd6'; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, 7); ctx.fill(); }
+        if (n === 1) { ctx.fillStyle = D.bg; ctx.strokeStyle = D.postOpen; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.stroke(); }
+        else { ctx.fillStyle = D.post; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, 7); ctx.fill(); }
       }
     }
     // Stromfluss
@@ -214,7 +214,7 @@
     if (selection.size === 1 && !lock) {
       const e = [...selection][0];
       if (e.kind === 'two' || e.kind === 'one') {
-        ctx.fillStyle = '#4fc3ff';
+        ctx.fillStyle = D.colSel;
         for (const [x, y] of [[e.x1, e.y1], [e.x2, e.y2]]) { ctx.beginPath(); ctx.arc(x, y, 4.5 / Math.sqrt(view.s), 0, 7); ctx.fill(); }
       }
     }
@@ -236,15 +236,15 @@
       ctx.restore();
     }
     if (drag && drag.k === 'box') {
-      ctx.strokeStyle = '#4fc3ff'; ctx.lineWidth = 1 / view.s; ctx.setLineDash([4 / view.s, 3 / view.s]);
+      ctx.strokeStyle = D.colSel; ctx.lineWidth = 1 / view.s; ctx.setLineDash([4 / view.s, 3 / view.s]);
       ctx.fillStyle = 'rgba(79,195,255,0.08)';
       const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1), w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
       ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
     }
     if (!sim.els.length) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      D.text('Leere Schaltung – wähle links ein Bauteil oder öffne „Beispiele“', W / 2, H / 2 - 10, { size: 15, color: '#6f8093' });
-      D.text('Bauteile mit gedrückter Maus/Finger aufziehen · Enden auf gleichen Rasterpunkt = verbunden', W / 2, H / 2 + 14, { size: 12, color: '#56657a' });
+      D.text('Leere Schaltung – wähle links ein Bauteil oder öffne „Beispiele“', W / 2, H / 2 - 10, { size: 15, color: D.empty });
+      D.text('Bauteile mit gedrückter Maus/Finger aufziehen · Enden auf gleichen Rasterpunkt = verbunden', W / 2, H / 2 + 14, { size: 12, color: D.empty2 });
     }
     updateStatus();
   }
@@ -340,12 +340,18 @@
     clipboard = JSON.stringify(serialize([...selection], {}));
     if (cut) deleteSel(); else toast(selection.size + ' Bauteil(e) kopiert');
   }
-  function paste() {
+  function paste(at) {
     if (!clipboard || lock) return;
     pushUndo();
     const { els } = deserialize(clipboard);
     selection.clear();
-    for (const e of els) { e.move(32, 32); addEl(e); selection.add(e); }
+    let dx = 32, dy = 32;
+    if (at && els.length) {
+      let bx = 1e9, by = 1e9;
+      for (const e of els) { const b = e.bbox(); bx = Math.min(bx, b[0]); by = Math.min(by, b[1]); }
+      dx = snap(at[0] - bx); dy = snap(at[1] - by);
+    }
+    for (const e of els) { e.move(dx, dy); addEl(e); selection.add(e); }
     clipboard = JSON.stringify(serialize(els, {}));
     changed(); showInfo();
   }
@@ -373,7 +379,7 @@
     if (ptrs.size > 2) return;
     const [wx, wy] = toWorld(sx, sy);
     const touch = e.pointerType !== 'mouse';
-    if (e.button === 1 || e.button === 2) { drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, touch }; return; }
+    if (e.button === 1 || e.button === 2) { drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, touch, right: e.button === 2, tap: true, wx, wy, cx: e.clientX, cy: e.clientY }; return; }
     if (tool === 'pen') { drag = { k: 'ink', pts: [[wx, wy]], sx, sy, touch }; markDirty(); return; }
     if (tool === 'eraser') { drag = { k: 'erase', snap: snapshot(), n: 0, sx, sy, touch }; eraseAt(wx, wy, drag); return; }
     if ((tool === 'place' || tool === 'wire') && !lock) {
@@ -394,8 +400,9 @@
     const hit = hitTest(wx, wy);
     if (hit) {
       if (hit.constructor.momentary) { hit.press(); hit._pt = performance.now(); markDirty(); }
-      if (!selection.has(hit) || selection.size > 1 && !e.shiftKey) { if (!e.shiftKey) selection.clear(); selection.add(hit); }
-      else if (e.shiftKey) selection.delete(hit);
+      const add = e.shiftKey || e.ctrlKey || e.metaKey;
+      if (!selection.has(hit)) { if (!add) selection.clear(); selection.add(hit); }
+      else if (add && (e.ctrlKey || e.metaKey) && !e.shiftKey) { drag = { k: 'toggle', el: hit, sx, sy, touch }; showInfo(true); markDirty(); return; }
       drag = { k: 'el', el: hit, sx, sy, wx, wy, moved: false, lx: 0, ly: 0, touch };
       if (touch) {
         clearTimeout(lpTimer);
@@ -409,7 +416,7 @@
       showInfo(true);
     } else {
       if (touch || lock) drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, tap: true, touch };
-      else { if (!e.shiftKey) selection.clear(); drag = { k: 'box', x0: wx, y0: wy, x1: wx, y1: wy, sx, sy }; }
+      else { if (!(e.shiftKey || e.ctrlKey || e.metaKey)) selection.clear(); drag = { k: 'box', x0: wx, y0: wy, x1: wx, y1: wy, sx, sy }; }
       showInfo(true);
     }
     markDirty();
@@ -467,6 +474,12 @@
           if (lock) { drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, touch: drag.touch }; break; }
           drag.snap = snapshot();
           if (!selection.has(drag.el)) { selection.clear(); selection.add(drag.el); }
+          if (e.ctrlKey || e.altKey || e.metaKey) { // Strg+Ziehen = Kopie verschieben
+            const { els } = deserialize(serialize([...selection], {}));
+            selection.clear();
+            for (const c of els) { addEl(c); selection.add(c); }
+            drag.copied = true; sim.needAnalyze = true;
+          }
         }
         const dx = snap(wx - drag.wx), dy = snap(wy - drag.wy), ddx = dx - drag.lx, ddy = dy - drag.ly;
         if (ddx || ddy) { for (const el of selection) el.move(ddx, ddy); drag.lx = dx; drag.ly = dy; sim.needAnalyze = true; markDirty(); }
@@ -519,7 +532,7 @@
             if (held >= 200) el.release(); else setTimeout(() => { el.release(); markDirty(); }, 200 - held);
           }
           else if (d.el.click) { d.el.click(); sim.matrixDirty = true; changed(); }
-        } else if (d.lx || d.ly) pushUndo(d.snap);
+        } else if (d.lx || d.ly || d.copied) pushUndo(d.snap);
         break;
       case 'box': {
         const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
@@ -527,7 +540,11 @@
         showInfo(true);
         break;
       }
-      case 'pan': if (d.tap) { selection.clear(); showInfo(true); } break;
+      case 'pan':
+        if (d.right && d.tap) openCtx(d);
+        else if (d.tap && !d.right) { selection.clear(); showInfo(true); }
+        break;
+      case 'toggle': selection.delete(d.el); showInfo(true); break;
     }
     markDirty();
   }
@@ -542,10 +559,12 @@
   cv.addEventListener('wheel', e => {
     e.preventDefault();
     const [sx, sy] = evPos(e);
-    if (e.shiftKey) {
+    if (e.shiftKey && !e.ctrlKey) {
       const h = hitTest(...toWorld(sx, sy));
       if (h && h.setPos) { h.setPos(h.p.pos + (e.deltaY < 0 ? 0.02 : -0.02)); markDirty(); showInfo(true); return; }
+      view.ox -= (e.deltaY || e.deltaX); markDirty(); return;   // Shift+Rad = waagerecht schieben
     }
+    if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) { view.ox -= e.deltaX; markDirty(); return; } // Touchpad seitlich
     zoomAt(sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
   }, { passive: false });
 
@@ -589,30 +608,130 @@
     pushUndo(); sim.els = sim.els.filter(e => e.type !== 'ink'); selection.clear(); changed(); showInfo(true);
   }
 
-  // ---------- Tastatur ----------
+  // ---------- Tastatur (Windows-Bedienung) ----------
+  let arrowT = 0;
+  function nudge(dx, dy) {
+    if (!selection.size) { view.ox -= dx * 2.5; view.oy -= dy * 2.5; markDirty(); return; }
+    if (lock) return;
+    const now = performance.now();
+    if (now - arrowT > 800) pushUndo();
+    arrowT = now;
+    for (const el of selection) el.move(dx, dy);
+    changed();
+  }
+  function cycleSel(dir) {
+    const list = sim.els.filter(e => e.type !== 'ink');
+    if (!list.length) return;
+    const cur = selection.size === 1 ? list.indexOf([...selection][0]) : -1;
+    const n = list[(cur + dir + list.length) % list.length];
+    selection.clear(); selection.add(n); showInfo(true); markDirty();
+  }
+  function zoomKey(f) { zoomAt(W / 2, H / 2, f); }
+  function order(front) {
+    if (!selection.size) return;
+    pushUndo();
+    const sel = sim.els.filter(e => selection.has(e)), rest = sim.els.filter(e => !selection.has(e));
+    sim.els = front ? rest.concat(sel) : sel.concat(rest);
+    changed();
+  }
   window.addEventListener('keydown', e => {
     const tg = e.target;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey, sh = e.shiftKey;
+    if (e.key === 'Escape' && !$('#dlgWrap').classList.contains('hidden')) { e.preventDefault(); closeDlg(); return; }
+    if (tg && tg.id === 'palSearch') {
+      if (e.key === 'Enter') { e.preventDefault(); const b = document.querySelector('.pitem'); if (b) b.click(); tg.blur(); }
+      if (e.key === 'Escape') { tg.blur(); }
+      return;
+    }
     if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT')) return;
     if (!$('#dlgWrap').classList.contains('hidden')) { if (e.key === 'Escape') closeDlg(); return; }
-    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
-    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
-    else if (mod && k === 'y') { e.preventDefault(); redo(); }
-    else if (mod && k === 'c') { copySel(false); }
-    else if (mod && k === 'x') { copySel(true); }
-    else if (mod && k === 'v') { paste(); }
-    else if (mod && k === 'd') { e.preventDefault(); copySel(false); paste(); }
-    else if (mod && k === 'a') { e.preventDefault(); selectAll(); }
-    else if (mod && k === 's') { e.preventDefault(); saveFile(); }
-    else if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); }
-    else if (k === 'r' && !mod) rotateSel();
-    else if (k === 'f' && !mod) flipSel();
-    else if (k === 'w' && !mod) setTool('wire');
-    else if (k === 'p' && !mod) setTool('pen');
-    else if (k === 'x' && !mod) setTool('eraser');
-    else if (k === 'escape') { setTool('select'); selection.clear(); showInfo(true); closeMenu(); }
-    else if (k === ' ') { e.preventDefault(); toggleRun(); }
+    if (openMenuName && e.key === 'Escape') { closeMenu(); return; }
+    const pd = () => e.preventDefault();
+    // Funktionstasten
+    if (e.key === 'F1') { pd(); keysDlg(); return; }
+    if (e.key === 'F2') { pd(); if (selection.size === 1) openEditor([...selection][0]); return; }
+    if (e.key === 'F5') { pd(); sh ? resetSim() : toggleRun(); return; }
+    if (mod) {
+      switch (k) {
+        case 'z': pd(); sh ? redo() : undo(); return;
+        case 'y': pd(); redo(); return;
+        case 'c': copySel(false); return;
+        case 'x': copySel(true); return;
+        case 'v': pd(); paste(); return;
+        case 'd': pd(); copySel(false); paste(); return;
+        case 'a': pd(); selectAll(); return;
+        case 's': pd(); sh ? savePNG() : saveFile(); return;
+        case 'o': pd(); $('#fileIn').click(); return;
+        case 'l': pd(); sh ? cycleTheme() : shareDlg(); return;
+        case 'e': pd(); exportDlg(); return;
+        case 'i': pd(); importDlg(); return;
+        case 'f': pd(); if (window.innerWidth <= 820) $('#palette').classList.add('open'); $('#palSearch').focus(); $('#palSearch').select(); return;
+        case ',': pd(); settingsDlg(); return;
+        case '+': case '=': pd(); zoomKey(1.25); return;
+        case '-': pd(); zoomKey(0.8); return;
+        case '0': pd(); fitView(); return;
+        case '1': pd(); view.s = 1; markDirty(); return;
+        case ']': pd(); order(true); return;
+        case '[': pd(); order(false); return;
+      }
+      return;
+    }
+    if (e.altKey && k === 'n') { pd(); newCircuit(); return; }
+    switch (e.key) {
+      case 'Delete': case 'Backspace': pd(); deleteSel(); return;
+      case 'Escape': setTool('select'); selection.clear(); showInfo(true); closeMenu(); return;
+      case ' ': pd(); toggleRun(); return;
+      case 'Enter': if (selection.size === 1) { pd(); openEditor([...selection][0]); } return;
+      case 'Tab': pd(); cycleSel(sh ? -1 : 1); return;
+      case 'ArrowLeft': pd(); nudge(-GRID * (sh ? 4 : 1), 0); return;
+      case 'ArrowRight': pd(); nudge(GRID * (sh ? 4 : 1), 0); return;
+      case 'ArrowUp': pd(); nudge(0, -GRID * (sh ? 4 : 1)); return;
+      case 'ArrowDown': pd(); nudge(0, GRID * (sh ? 4 : 1)); return;
+      case '+': zoomKey(1.25); return;
+      case '-': zoomKey(0.8); return;
+    }
+    if (k === 'r') { if (sh) { if (selection.size && !lock) { pushUndo(); for (const el of selection) { el.rotate(); el.rotate(); el.rotate(); } changed(); } } else rotateSel(); }
+    else if (k === 'f') flipSel();
+    else if (k === 'w') setTool('wire');
+    else if (k === 'p') setTool('pen');
+    else if (k === 'x') setTool('eraser');
+    else if (k === 'v' || k === 's') setTool('select');
+    else if (k === 'b') { setTool('select'); $('#tbLock').click(); }
     else if (k === 'e' && selection.size === 1) openEditor([...selection][0]);
+    else if (k === 'o') { $('#bottom').classList.contains('hidden') ? openBottom() : closeBottom(); }
   });
+
+  // ---------- Kontextmenü (Rechtsklick) ----------
+  function openCtx(d) {
+    const hit = hitTest(d.wx, d.wy);
+    const S = (l, k, fn) => ({ l, k, fn });
+    let items;
+    if (hit) {
+      if (!selection.has(hit)) { selection.clear(); selection.add(hit); }
+      showInfo(true); markDirty();
+      const one = selection.size === 1;
+      const C = hit.constructor;
+      items = [];
+      if (one && (hit.type === 'mcu' || hit.type === 'plc')) items.push(S('Programm bearbeiten …', 'Enter', () => openCode(hit)));
+      if (one && C.props && C.props.length) items.push(S('Eigenschaften …', 'F2', () => openProps(hit)));
+      if (one && hit.type === 'plc') items.push(S(hit.p.run ? 'SPS stoppen' : 'SPS starten (RUN)', '', () => { pushUndo(); hit.p.run = !hit.p.run; changed(); showInfo(true); }));
+      if (one && hit.click && !C.momentary) items.push(S('Umschalten', 'Klick', () => { hit.click(); sim.matrixDirty = true; changed(); }));
+      if (items.length) items.push('-');
+      items.push(S('Ausschneiden', 'Strg+X', () => copySel(true)), S('Kopieren', 'Strg+C', () => copySel(false)), S('Duplizieren', 'Strg+D', () => { copySel(false); paste(); }), S('Löschen', 'Entf', deleteSel), '-');
+      if (hit.kind !== 'text') items.push(S('Drehen (90° rechts)', 'R', rotateSel), S('Drehen (90° links)', 'Shift+R', () => { pushUndo(); for (const el of selection) { el.rotate(); el.rotate(); el.rotate(); } changed(); }), S('Spiegeln', 'F', flipSel));
+      items.push(S('In den Vordergrund', 'Strg+]', () => order(true)), S('In den Hintergrund', 'Strg+[', () => order(false)));
+      if (one && hit.kind !== 'text' && hit.kind !== 'ink' && !hit.isGround && !hit.isWire && hit.type !== 'mcu' && hit.type !== 'plc')
+        items.push('-', S('Spannung aufs Oszilloskop', '', () => addScope(hit, 'v')), S('Strom aufs Oszilloskop', '', () => addScope(hit, 'i')));
+    } else {
+      items = [
+        S('Einfügen', 'Strg+V', () => paste([snap(d.wx), snap(d.wy)])), S('Alles auswählen', 'Strg+A', selectAll), '-',
+        S('Bauteil suchen …', 'Strg+F', () => { if (window.innerWidth <= 820) $('#palette').classList.add('open'); $('#palSearch').focus(); }),
+        S('Draht zeichnen', 'W', () => setTool('wire')), S('Stift', 'P', () => setTool('pen')), '-',
+        S('Alles anzeigen', 'Strg+0', fitView), S(running ? 'Simulation anhalten' : 'Simulation starten', 'Leertaste', () => toggleRun()), S('Simulation zurücksetzen', 'Shift+F5', resetSim), '-',
+        S(D.theme === 'light' ? 'Dunkles Design' : 'Helles Design', 'Strg+Shift+L', cycleTheme)];
+    }
+    showMenuItems(items, d.cx, d.cy, true);
+  }
 
   // ---------- Simulation ----------
   let lastTs = 0, stepAcc = 0, lagging = false, infoT = 0, scopeDirty = false;
@@ -857,7 +976,7 @@
   }
 
   // ---------- Oszilloskop ----------
-  const SC_LEN = 2048, SC_COL = ['#ffd54f', '#4fc3ff', '#ff8a80', '#a5d6a7'];
+  const SC_LEN = 2048;
   const scope = { chs: [], idx: 0, count: 0, div: 1, cnt: 0, t: new Float64Array(SC_LEN) };
   const scv = $('#scope'), sctx = scv.getContext('2d');
   [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v === 1 ? 'jeder Schritt' : 'jeder ' + v + '.'; $('#scopeDiv').appendChild(o); });
@@ -865,8 +984,8 @@
   function addScope(el, q) {
     if (scope.chs.find(c => c.el === el && c.q === q)) return openBottom('scope');
     if (scope.chs.length >= 4) scope.chs.shift();
-    const used = scope.chs.map(c => c.col);
-    scope.chs.push({ el, q, col: SC_COL.find(c => !used.includes(c)), buf: new Float32Array(SC_LEN) });
+    const used = scope.chs.map(c => c.ci);
+    scope.chs.push({ el, q, ci: [0, 1, 2, 3].find(c => !used.includes(c)), buf: new Float32Array(SC_LEN) });
     scopeReset(); openBottom('scope');
   }
   function scopeReset() { scope.idx = 0; scope.count = 0; scope.cnt = 0; for (const c of scope.chs) c.buf.fill(0); renderScope(); }
@@ -889,15 +1008,15 @@
     const w = scv.width / dpr, h = scv.height / dpr;
     if (w < 20) return;
     sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    sctx.fillStyle = '#0b0f14'; sctx.fillRect(0, 0, w, h);
-    sctx.strokeStyle = '#1d2733'; sctx.lineWidth = 1;
+    sctx.fillStyle = D.scBg; sctx.fillRect(0, 0, w, h);
+    sctx.strokeStyle = D.scGrid; sctx.lineWidth = 1;
     for (let i = 1; i < 10; i++) { sctx.beginPath(); sctx.moveTo(i * w / 10, 0); sctx.lineTo(i * w / 10, h); sctx.stroke(); }
     for (let i = 1; i < 8; i++) { sctx.beginPath(); sctx.moveTo(0, i * h / 8); sctx.lineTo(w, i * h / 8); sctx.stroke(); }
-    sctx.strokeStyle = '#2c3a4a'; sctx.beginPath(); sctx.moveTo(0, h / 2); sctx.lineTo(w, h / 2); sctx.stroke();
+    sctx.strokeStyle = D.scAxis; sctx.beginPath(); sctx.moveTo(0, h / 2); sctx.lineTo(w, h / 2); sctx.stroke();
     const n = scope.count, start = (scope.idx - n + SC_LEN) % SC_LEN;
     let leg = '';
     if (!scope.chs.length) {
-      sctx.fillStyle = '#5d6d80'; sctx.font = '13px system-ui'; sctx.textAlign = 'center';
+      sctx.fillStyle = D.scText; sctx.font = '13px system-ui'; sctx.textAlign = 'center';
       sctx.fillText('Bauteil auswählen und im Infofeld „∿ U“ oder „∿ I“ antippen', w / 2, h / 2 - 8);
     }
     for (const c of scope.chs) {
@@ -908,7 +1027,7 @@
       if (a < 1e-12) a = 1;
       const nice = Math.pow(10, Math.ceil(Math.log10(a)));
       const rng = a <= nice * 0.2 ? nice * 0.2 : a <= nice * 0.5 ? nice * 0.5 : nice;
-      sctx.strokeStyle = c.col; sctx.lineWidth = 1.6; sctx.beginPath();
+      sctx.strokeStyle = D.scCols[c.ci]; sctx.lineWidth = 1.6; sctx.beginPath();
       for (let k = 0; k < n; k++) {
         const v = c.buf[(start + k) % SC_LEN];
         const x = k / (SC_LEN - 1) * w, y = h / 2 - v / rng * (h / 2 - 6);
@@ -917,11 +1036,11 @@
       sctx.stroke();
       const last = n ? c.buf[(scope.idx - 1 + SC_LEN) % SC_LEN] : 0;
       const u = c.q === 'v' ? 'V' : 'A';
-      leg += `<div class="ch" style="color:${c.col}" data-i="${scope.chs.indexOf(c)}" title="Antippen zum Entfernen">${esc((c.el.p.name || c.el.constructor.title).slice(0, 22))} ${c.q === 'v' ? 'U' : 'I'} = ${esc(fmtSI(last, u))} · ±${esc(fmtSI(rng, u))} ✕</div>`;
+      leg += `<div class="ch" style="color:${D.scCols[c.ci]}" data-i="${scope.chs.indexOf(c)}" title="Antippen zum Entfernen">${esc((c.el.p.name || c.el.constructor.title).slice(0, 22))} ${c.q === 'v' ? 'U' : 'I'} = ${esc(fmtSI(last, u))} · ±${esc(fmtSI(rng, u))} ✕</div>`;
     }
     if (n > 1) {
       const span = (scope.t[(scope.idx - 1 + SC_LEN) % SC_LEN] - scope.t[start]) * (SC_LEN - 1) / (n - 1);
-      sctx.fillStyle = '#7f8b99'; sctx.font = '11px ui-monospace, monospace'; sctx.textAlign = 'right';
+      sctx.fillStyle = D.scText; sctx.font = '11px ui-monospace, monospace'; sctx.textAlign = 'right';
       sctx.fillText(fmtSI(span / 10, 's') + '/Div', w - 8, h - 8);
     }
     const lg = $('#scopeLegend');
@@ -962,25 +1081,34 @@
     const S = (l, k, fn) => ({ l, k, fn });
     switch (name) {
       case 'file': return [
-        S('Neue Schaltung', '', newCircuit), S('Öffnen …', '', () => $('#fileIn').click()), S('Speichern (.json)', 'Strg+S', saveFile), '-',
-        S('🔗 Link zum Teilen …', '', shareDlg), S('Als Text exportieren …', '', exportDlg), S('Import (Text / Falstad-Link) …', '', importDlg), '-',
-        S('Als Bild speichern (PNG)', '', savePNG)];
+        S('Neue Schaltung', 'Alt+N', newCircuit), S('Öffnen …', 'Strg+O', () => $('#fileIn').click()), S('Speichern (.json)', 'Strg+S', saveFile), '-',
+        S('🔗 Link zum Teilen …', 'Strg+L', shareDlg), S('Als Text exportieren …', 'Strg+E', exportDlg), S('Import (Text / Falstad-Link) …', 'Strg+I', importDlg), '-',
+        S('Als Bild speichern (PNG)', 'Strg+Shift+S', savePNG)];
       case 'edit': return [
         S('Rückgängig', 'Strg+Z', undo), S('Wiederholen', 'Strg+Y', redo), '-',
         S('Ausschneiden', 'Strg+X', () => copySel(true)), S('Kopieren', 'Strg+C', () => copySel(false)), S('Einfügen', 'Strg+V', paste),
         S('Duplizieren', 'Strg+D', () => { copySel(false); paste(); }), S('Löschen', 'Entf', deleteSel), '-',
-        S('Drehen', 'R', rotateSel), S('Spiegeln / Richtung tauschen', 'F', flipSel), S('Alles auswählen', 'Strg+A', selectAll), '-',
+        S('Drehen', 'R / Shift+R', rotateSel), S('Spiegeln / Richtung tauschen', 'F', flipSel), S('Alles auswählen', 'Strg+A', selectAll), '-',
+        S('In den Vordergrund', 'Strg+]', () => order(true)), S('In den Hintergrund', 'Strg+[', () => order(false)), '-',
         S('Stift', 'P', () => setTool('pen')), S('Radierer', 'X', () => setTool('eraser')), S('Alle Zeichnungen löschen', '', clearInk)];
       case 'sim': return [
-        S(running ? 'Anhalten' : 'Starten', 'Leertaste', () => toggleRun()), S('Zurücksetzen', '', resetSim), '-',
-        S('Einstellungen …', '', settingsDlg), S('Oszilloskop / Konsole', '', () => openBottom())];
+        S(running ? 'Anhalten' : 'Starten', 'Leertaste / F5', () => toggleRun()), S('Zurücksetzen', 'Shift+F5', resetSim), '-',
+        S('Einstellungen …', 'Strg+,', settingsDlg)];
+      case 'view': return [
+        S('Vergrößern', 'Strg++', () => zoomKey(1.25)), S('Verkleinern', 'Strg+−', () => zoomKey(0.8)), S('Alles anzeigen', 'Strg+0', fitView), S('Zoom 100 %', 'Strg+1', () => { view.s = 1; markDirty(); }), '-',
+        S((prefs.theme || 'auto') === 'auto' ? '✓ Design automatisch (wie System)' : 'Design automatisch (wie System)', '', () => setTheme('auto')),
+        S(prefs.theme === 'dark' ? '✓ Dunkles Design' : 'Dunkles Design', '', () => setTheme('dark')),
+        S(prefs.theme === 'light' ? '✓ Helles Design' : 'Helles Design', '', () => setTheme('light')), '-',
+        S('Oszilloskop / Konsole', 'O', () => $('#bottom').classList.contains('hidden') ? openBottom() : closeBottom()),
+        S('Bedienmodus (nur schalten)', 'B', () => $('#tbLock').click())];
       case 'examples': {
         const out = []; let cat = null;
         EXAMPLES.forEach((ex, i) => { if (ex.cat !== cat) { cat = ex.cat; out.push({ h: cat }); } out.push(S(ex.name, '', () => loadExample(i))); });
         return out;
       }
-      case 'all': return ['file', 'edit', 'sim', 'help'].flatMap(n => [{ h: { file: 'Datei', edit: 'Bearbeiten', sim: 'Simulation', help: 'Hilfe' }[n] }, ...menuItems(n).filter(x => x !== '-')]);
-      case 'help': return [S('Bedienung', '', () => helpDlg('use')), S('Mikrocontroller-Referenz', '', () => helpDlg('mcu')), S('SPS-Referenz (ST)', '', () => helpDlg('plc')), S('VPS / Schütztechnik', '', () => helpDlg('vps')), '-', S('Über Schaltwerk', '', () => helpDlg('about'))];
+      case 'all': return (window.innerWidth <= 480 ? [{ h: 'Beispiele' }, S('Beispiele öffnen …', '', () => setTimeout(() => openMenu(document.querySelector('[data-menu=examples]')), 0))] : []).concat(
+        ['file', 'edit', 'view', 'sim', 'help'].flatMap(n => [{ h: { file: 'Datei', edit: 'Bearbeiten', view: 'Ansicht', sim: 'Simulation', help: 'Hilfe' }[n] }, ...menuItems(n).filter(x => x !== '-')]));
+      case 'help': return [S('Tastenkürzel & Maus', 'F1', keysDlg), S('Bedienung', '', () => helpDlg('use')), S('Mikrocontroller-Referenz', '', () => helpDlg('mcu')), S('SPS-Referenz (ST)', '', () => helpDlg('plc')), S('VPS / Schütztechnik', '', () => helpDlg('vps')), '-', S('Über Schaltwerk', '', () => helpDlg('about'))];
     }
     return [];
   }
@@ -991,9 +1119,15 @@
     closeMenu();
     openMenuName = name;
     btn.classList.add('open');
+    const r = btn.getBoundingClientRect();
+    showMenuItems(menuItems(name), r.left, r.bottom + 4, false);
+  }
+  function showMenuItems(items, x, y, ctxMenu) {
+    if (ctxMenu) { closeMenu(); openMenuName = '__ctx'; }
     const pop = $('#menuPop');
+    pop.className = 'menupop' + (ctxMenu ? ' ctx' : '');
     pop.innerHTML = '';
-    for (const it of menuItems(name)) {
+    for (const it of items) {
       if (it === '-') { pop.appendChild(document.createElement('hr')); continue; }
       if (it.h) { const d = document.createElement('div'); d.className = 'mh'; d.textContent = it.h; pop.appendChild(d); continue; }
       const b = document.createElement('button');
@@ -1002,10 +1136,9 @@
       pop.appendChild(b);
     }
     pop.classList.remove('hidden');
-    const r = btn.getBoundingClientRect();
-    const pw = pop.offsetWidth;
-    pop.style.left = Math.max(6, Math.min(r.left, window.innerWidth - pw - 6)) + 'px';
-    pop.style.top = (r.bottom + 4) + 'px';
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    pop.style.left = Math.max(6, Math.min(x, window.innerWidth - pw - 6)) + 'px';
+    pop.style.top = Math.max(6, Math.min(y, window.innerHeight - ph - 6)) + 'px';
   }
   function closeMenu() { openMenuName = null; $('#menuPop').classList.add('hidden'); $$('.mbtn').forEach(b => b.classList.remove('open')); }
   $$('.mbtn').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openMenu(b); }));
@@ -1114,6 +1247,7 @@
 <div class="field"><label>Zeitschritt pro Simulationsschritt</label><div class="row"><input type="text" id="setDt" value="${esc(fmtVal(sim.dt))}"><span class="unit">s</span></div></div>
 <div class="field"><label>Simulationsgeschwindigkeit: <b id="setSpL"></b></label><input type="range" id="setSp" min="0" max="100" value="${sliderFromSpeed(circ.speed)}"></div>
 <div class="field"><label>Integrationsverfahren</label><select id="setInteg"><option value="gear">Gear 2 (stabil, empfohlen)</option><option value="trap">Trapez (genau, kann bei Schaltvorgängen schwingen)</option><option value="be">Euler rückwärts (sehr stabil, dämpft)</option></select></div>
+<div class="field"><label>Design</label><select id="setTheme"><option value="auto">Automatisch (wie Windows / System)</option><option value="dark">Dunkel</option><option value="light">Hell</option></select></div>
 <div class="field"><label>Schaltzeichen</label><select id="setSym"><option value="din">DIN / IEC (Europa)</option><option value="ansi">ANSI (USA)</option></select></div>
 <div class="field check"><input type="checkbox" id="setV" ${prefs.showV ? 'checked' : ''}><label for="setV">Spannungen farbig anzeigen</label></div>
 <div class="field check"><input type="checkbox" id="setVals" ${prefs.showVals ? 'checked' : ''}><label for="setVals">Bauteilwerte anzeigen</label></div>
@@ -1132,12 +1266,13 @@
           sim.dt = dt; sim.integ = $('#setInteg').value;
           circ.speed = speedFromSlider(+$('#setSp').value); $('#speed').value = $('#setSp').value; $('#speed').title = speedLabel();
           prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked; prefs.dotSpeed = +$('#setDs').value;
+          prefs.theme = $('#setTheme').value;
           store.set('schaltwerk.prefs', prefs);
-          sim.needAnalyze = true; changed(); buildPalette($('#palSearch').value);
+          sim.needAnalyze = true; changed(); applyTheme();
         },
       }],
       onOpen: () => {
-        $('#setInteg').value = sim.integ; $('#setSym').value = prefs.sym;
+        $('#setInteg').value = sim.integ; $('#setSym').value = prefs.sym; $('#setTheme').value = prefs.theme || 'auto';
         const upd = () => { const s = speedFromSlider(+$('#setSp').value); $('#setSpL').textContent = fmtSI(s, 's') + '/s' + (Math.abs(s - 1) < 0.05 ? ' (Echtzeit)' : ''); };
         $('#setSp').oninput = upd; upd();
         $('#preRT').onclick = () => { $('#setDt').value = '1m'; $('#setSp').value = sliderFromSpeed(1); upd(); };
@@ -1179,6 +1314,48 @@
     };
     const [t, b] = T[topic];
     openDlg({ title: t, body: b, buttons: [{ label: 'Schließen', pri: true }] });
+  }
+
+  // ---------- Hell / Dunkel ----------
+  const mqLight = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : null;
+  function resolveTheme() { const t = prefs.theme || 'auto'; return t === 'auto' ? (mqLight && mqLight.matches ? 'light' : 'dark') : t; }
+  function applyTheme() {
+    const t = resolveTheme();
+    document.documentElement.dataset.theme = t;
+    D.setTheme(t);
+    $('#btnTheme').textContent = t === 'light' ? '☀️' : '🌙';
+    $('#btnTheme').title = (t === 'light' ? 'Helles Design' : 'Dunkles Design') + ' – umschalten (Strg+Shift+L)';
+    const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = t === 'light' ? '#ffffff' : '#0f141a';
+    try { buildPalette($('#palSearch').value); } catch (e) { }
+    renderScope(); markDirty();
+  }
+  function setTheme(t) { prefs.theme = t; store.set('schaltwerk.prefs', prefs); applyTheme(); }
+  function cycleTheme() { setTheme(resolveTheme() === 'dark' ? 'light' : 'dark'); toast(D.theme === 'light' ? 'Helles Design' : 'Dunkles Design', 1200); }
+  if (mqLight) { const f = () => { if ((prefs.theme || 'auto') === 'auto') applyTheme(); }; mqLight.addEventListener ? mqLight.addEventListener('change', f) : mqLight.addListener(f); }
+  $('#btnTheme').onclick = cycleTheme;
+
+  function keysDlg() {
+    const rows = (title, list) => `<h5>${title}</h5><table class="keys">${list.map(([k, d]) => `<tr><td>${k.split(' / ').map(x => x.split('+').map(y => `<kbd>${esc(y)}</kbd>`).join('+')).join(' / ')}</td><td>${esc(d)}</td></tr>`).join('')}</table>`;
+    const body = '<div class="help">' +
+      rows('Datei', [['Alt+N', 'Neue Schaltung'], ['Strg+O', 'Datei öffnen'], ['Strg+S', 'Speichern (.json)'], ['Strg+Shift+S', 'Als Bild (PNG) speichern'], ['Strg+L', 'Link zum Teilen'], ['Strg+E', 'Als Text exportieren'], ['Strg+I', 'Importieren (Text / Falstad)']]) +
+      rows('Bearbeiten', [['Strg+Z', 'Rückgängig'], ['Strg+Y / Strg+Shift+Z', 'Wiederholen'], ['Strg+X', 'Ausschneiden'], ['Strg+C', 'Kopieren'], ['Strg+V', 'Einfügen'], ['Strg+D', 'Duplizieren'], ['Strg+A', 'Alles auswählen'], ['Entf / Rücktaste', 'Löschen'],
+        ['R', 'Drehen 90° rechts'], ['Shift+R', 'Drehen 90° links'], ['F', 'Spiegeln'], ['Pfeiltasten', 'Auswahl um 1 Raster verschieben (ohne Auswahl: Ansicht)'], ['Shift+Pfeiltasten', 'um 4 Raster verschieben'],
+        ['Tab / Shift+Tab', 'Nächstes / vorheriges Bauteil auswählen'], ['Enter / F2 / E', 'Eigenschaften bzw. Programm'], ['Strg+] / Strg+[', 'In den Vorder- / Hintergrund']]) +
+      rows('Werkzeuge', [['Esc / V', 'Auswahl'], ['W', 'Draht'], ['P', 'Stift'], ['X', 'Radierer'], ['B', 'Bedienmodus (nur schalten)'], ['Strg+F', 'Bauteil suchen (Enter = erstes Ergebnis platzieren)']]) +
+      rows('Ansicht & Simulation', [['Strg++ / Strg+−', 'Vergrößern / Verkleinern'], ['Strg+0', 'Alles anzeigen'], ['Strg+1', 'Zoom 100 %'], ['Strg+Shift+L', 'Hell / Dunkel umschalten'], ['O', 'Oszilloskop / Konsole ein/aus'], ['Leertaste / F5', 'Simulation starten / anhalten'], ['Shift+F5', 'Simulation zurücksetzen'], ['Strg+,', 'Einstellungen'], ['F1', 'Diese Übersicht']]) +
+      `<h5>Maus</h5><table class="keys">
+<tr><td>Linksklick</td><td>Auswählen; Schalter/Taster betätigen</td></tr>
+<tr><td><kbd>Strg</kbd>/<kbd>Shift</kbd>+Klick</td><td>Zur Auswahl hinzufügen / entfernen</td></tr>
+<tr><td>Ziehen auf freier Fläche</td><td>Auswahlrahmen</td></tr>
+<tr><td>Ziehen auf Bauteil</td><td>Verschieben (Endpunkte ziehen = Länge ändern)</td></tr>
+<tr><td><kbd>Strg</kbd>+Ziehen</td><td>Kopie erstellen und verschieben</td></tr>
+<tr><td>Doppelklick</td><td>Eigenschaften / Programm</td></tr>
+<tr><td>Rechtsklick</td><td>Kontextmenü</td></tr>
+<tr><td>Rechte/mittlere Taste ziehen</td><td>Ansicht verschieben</td></tr>
+<tr><td>Mausrad / <kbd>Strg</kbd>+Rad</td><td>Zoomen</td></tr>
+<tr><td><kbd>Shift</kbd>+Rad</td><td>Waagerecht schieben – über Poti: Poti verstellen</td></tr></table>
+<p class="ref">Hinweis: <kbd>Strg</kbd>+<kbd>N</kbd>, <kbd>Strg</kbd>+<kbd>T</kbd> und <kbd>Strg</kbd>+<kbd>W</kbd> reserviert der Browser für sich – deshalb „Neu“ mit <kbd>Alt</kbd>+<kbd>N</kbd>.</p></div>`;
+    openDlg({ title: 'Tastenkürzel & Maus', body, wide: false, buttons: [{ label: 'Schließen', pri: true }] });
   }
 
   // ---------- Werkzeugleiste ----------
@@ -1224,7 +1401,7 @@
   // ---------- Start ----------
   async function init() {
     requestAnimationFrame(frame);            // Zeichenschleife immer zuerst starten
-    try { buildPalette(); buildPenbar(); } catch (e) { console.error(e); }
+    try { D.setTheme(resolveTheme()); applyTheme(); buildPenbar(); } catch (e) { console.error(e); }
     resize();
     $('#speed').value = sliderFromSpeed(circ.speed);
     let ok = false;
@@ -1242,6 +1419,6 @@
   // Fehler sichtbar machen statt leerer Fläche
   window.addEventListener('error', e => { try { toast('Fehler: ' + (e.message || e), 6000); } catch (x) { } });
   window.addEventListener('unhandledrejection', e => { try { toast('Fehler: ' + ((e.reason && e.reason.message) || e.reason), 6000); } catch (x) { } });
-  window.SW = { sim, view, toWorld, selection };
+  window.SW = { sim, view, toWorld, selection, get tool() { return tool; } };
   init();
 })();

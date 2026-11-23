@@ -10,12 +10,32 @@ function regEl(type, cls) { cls.type = type; ELS[type] = cls; }
 const D = {
   ctx: null, vr: 5, sel: false, showV: true, showVals: true, sym: 'din', glowOnly: false,
   colSel: '#4fc3ff', colNeutral: '#c3cbd6', colText: '#dfe6ee', colBody: '#1c232d',
+  colMut: '#7f8b99', colVal: '#9fb0c2', colName: '#ffd479', colPin: '#b9c7d6', colMech: '#6b7785', colText2: '#cfd8e3',
+  colChip: '#16212c', colChip2: '#24384a', colOff: '#1d2a36', colDot: '#ffe14d', colAcc: '#ffab91',
+  vBase: [140, 148, 160], vPos: [40, 225, 90], vNeg: [245, 70, 70],
+  THEMES: {
+    dark: {
+      colSel: '#4fc3ff', colNeutral: '#c3cbd6', colText: '#dfe6ee', colBody: '#1c232d', colMut: '#7f8b99', colVal: '#9fb0c2', colName: '#ffd479',
+      colPin: '#b9c7d6', colMech: '#6b7785', colText2: '#cfd8e3', colChip: '#16212c', colChip2: '#24384a', colOff: '#1d2a36', colDot: '#ffe14d', colAcc: '#ffab91',
+      vBase: [140, 148, 160], vPos: [40, 225, 90], vNeg: [245, 70, 70],
+      bg: '#0f141a', grid: '#243040', post: '#c3cbd6', postOpen: '#e57373', empty: '#6f8093', empty2: '#56657a',
+      scBg: '#0b0f14', scGrid: '#1d2733', scAxis: '#2c3a4a', scText: '#7f8b99', scCols: ['#ffd54f', '#4fc3ff', '#ff8a80', '#a5d6a7'],
+    },
+    light: {
+      colSel: '#0a6cd6', colNeutral: '#3c4653', colText: '#1d2733', colBody: '#ffffff', colMut: '#6a7684', colVal: '#4d5c6c', colName: '#a35a00',
+      colPin: '#2e3b49', colMech: '#8a96a3', colText2: '#2b3542', colChip: '#e9eef3', colChip2: '#cfdbe6', colOff: '#cfd8e2', colDot: '#e08a00', colAcc: '#c2410c',
+      vBase: [110, 118, 130], vPos: [0, 160, 60], vNeg: [215, 35, 35],
+      bg: '#f6f8fa', grid: '#cfd6de', post: '#3c4653', postOpen: '#d32f2f', empty: '#6a7684', empty2: '#8a96a3',
+      scBg: '#ffffff', scGrid: '#e3e8ee', scAxis: '#c3ccd6', scText: '#6a7684', scCols: ['#d97706', '#0a6cd6', '#d32f2f', '#2e7d32'],
+    },
+  },
+  setTheme(name) { const t = D.THEMES[name] || D.THEMES.dark; for (const k in t) D[k] = t[k]; D.theme = name; },
   vc(v) {
     if (D.sel) return D.colSel;
     if (!D.showV || v === undefined || !isFinite(v)) return D.colNeutral;
     let t = Math.max(-1, Math.min(1, v / (D.vr || 5)));
-    const g = [140, 148, 160];
-    const c = t >= 0 ? [40, 225, 90] : [245, 70, 70];
+    const g = D.vBase;
+    const c = t >= 0 ? D.vPos : D.vNeg;
     t = Math.abs(t);
     return `rgb(${(g[0] + (c[0] - g[0]) * t) | 0},${(g[1] + (c[1] - g[1]) * t) | 0},${(g[2] + (c[2] - g[2]) * t) | 0})`;
   },
@@ -60,7 +80,7 @@ const D = {
   dots(x1, y1, x2, y2, pos) {
     const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy);
     if (L < 1) return;
-    const ctx = D.ctx; ctx.fillStyle = '#ffe14d';
+    const ctx = D.ctx; ctx.fillStyle = D.colDot;
     let p = ((pos % 16) + 16) % 16;
     for (; p < L; p += 16) { const t = p / L; ctx.fillRect(x1 + dx * t - 1.5, y1 + dy * t - 1.5, 3, 3); }
   },
@@ -168,7 +188,7 @@ class El {
     const align = Math.abs(nx) > 0.5 ? (nx > 0 ? 'left' : 'right') : 'center';
     const lines = String(s).split('\n'), lh = 12;
     const y0 = cy - (lines.length - 1) * lh / 2 + (Math.abs(nx) <= 0.5 && lines.length > 1 ? -(lines.length - 1) * lh / 2 : 0);
-    lines.forEach((l, i) => D.text(l, cx, y0 + i * lh, { align, size: 10.5, color: D.sel ? D.colSel : '#9fb0c2' }));
+    lines.forEach((l, i) => D.text(l, cx, y0 + i * lh, { align, size: 10.5, color: D.sel ? D.colSel : D.colVal }));
   }
   // +1 wenn die Beschriftungsseite der lokalen -y-Richtung entspricht
   labelSide() {
@@ -190,7 +210,7 @@ class El {
   }
   // Anschlussleitung Terminal k -> lokaler Punkt
   lead(k, x, y) { const t = this.terms()[k]; D.line(t[0], t[1], x, y, D.vc(this.vn(k)), 2.5); }
-  nameText(T, x, y) { if (this.p.name) T(this.p.name, x, y, { bold: true, size: 11, color: D.sel ? D.colSel : '#ffd479' }); }
+  nameText(T, x, y) { if (this.p.name) T(this.p.name, x, y, { bold: true, size: 11, color: D.sel ? D.colSel : D.colName }); }
 }
 
 function segDist(px, py, x1, y1, x2, y2) {
@@ -429,7 +449,7 @@ class Pot extends El {
     D.line(t[0], -20, x, -20, D.vc(this.vn(2)), 2.5);
     D.line(x, -20, x, -9, D.vc(this.vn(2)), 2);
     D.poly([[x, -7], [x - 4, -13], [x + 4, -13]], null, 0, true, D.fg());
-    if (D.showVals) T(fmtSI(+this.p.R, 'Ω') + '  ' + Math.round(this.p.pos * 100) + '%', 0, 18, { size: 10, color: '#9fb0c2' });
+    if (D.showVals) T(fmtSI(+this.p.R, 'Ω') + '  ' + Math.round(this.p.pos * 100) + '%', 0, 18, { size: 10, color: D.colVal });
   }
   draw() { this.drawFixed(); }
   info() { return [['R ges.', fmtSI(+this.p.R, 'Ω')], ['Stellung', Math.round(this.p.pos * 100) + ' %'], ['U Schleifer', fmtSI(this.vn(2), 'V')]]; }
@@ -573,7 +593,7 @@ class Motor extends El {
       D.circle(0, 0, 17, D.fg(), 2, D.colBody);
       D.line(-h, 0, -17, 0, D.fg(), 2); D.line(17, 0, h, 0, D.fg(), 2);
       ctx.save(); ctx.rotate(this.ang);
-      ctx.strokeStyle = Math.abs(this.cur) > 1e-4 ? '#64b5f6' : '#55606e'; ctx.lineWidth = 2;
+      ctx.strokeStyle = Math.abs(this.cur) > 1e-4 ? '#64b5f6' : D.colMut; ctx.lineWidth = 2;
       for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(0, 0, 12, i * 2.094, i * 2.094 + 0.8); ctx.stroke(); }
       ctx.restore();
     });
@@ -625,7 +645,7 @@ class TextEl extends El {
   getPts() { return []; }
   draw() {
     const lines = String(this.p.text).split('\\n');
-    lines.forEach((l, i) => D.text(l, this.x1, this.y1 + i * this.p.size * 1.25, { align: 'left', size: +this.p.size, color: D.sel ? D.colSel : '#cfd8e3' }));
+    lines.forEach((l, i) => D.text(l, this.x1, this.y1 + i * this.p.size * 1.25, { align: 'left', size: +this.p.size, color: D.sel ? D.colSel : D.colText2 }));
   }
 }
 TextEl.prototype.noConn = true; TextEl.title = 'Text';
@@ -780,7 +800,7 @@ class BJT extends El {
     const ax = pnp ? -4 : 12, ay = pnp ? 9 : 17.5, ang = Math.atan2(13, 24) + (pnp ? Math.PI : 0);
     ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang);
     D.poly([[0, 0], [-8, -4], [-8, 4]], null, 0, true, D.fg()); ctx.restore();
-    if (D.showVals) T(pnp ? 'PNP' : 'NPN', -18, -20, { size: 9, color: '#8796a8' });
+    if (D.showVals) T(pnp ? 'PNP' : 'NPN', -18, -20, { size: 9, color: D.colMut });
   }
   draw() { this.drawFixed(); }
   info() {
@@ -846,7 +866,7 @@ class MOS extends El {
     D.line(16, 0, -4, 0, D.vc(this.vn(2)), 2); D.line(16, 0, 16, 12, D.vc(this.vn(2)), 2);
     if (pm) D.poly([[10, 0], [3, -4], [3, 4]], null, 0, true, D.fg());
     else D.poly([[-2, 0], [5, -4], [5, 4]], null, 0, true, D.fg());
-    if (D.showVals) T(pm ? 'P-MOS' : 'N-MOS', -18, -22, { size: 9, color: '#8796a8' });
+    if (D.showVals) T(pm ? 'P-MOS' : 'N-MOS', -18, -22, { size: 9, color: D.colMut });
   }
   draw() { this.drawFixed(); }
   info() { return [['Id', fmtSI(this.id, 'A')], ['Ugs', fmtSI(this.vn(0) - this.vn(2), 'V')], ['Uds', fmtSI(this.vn(1) - this.vn(2), 'V')]]; }
@@ -908,7 +928,7 @@ class LogicIn extends El {
     D.line(this.x1, this.y1, this.x2, this.y2, D.vc(this.vn(0)), 2.5);
     D.rect(this.x2 - 10, this.y2 - 10, 20, 20, D.fg(), 2, this.p.on ? '#1f7a3a' : D.colBody);
     D.text(this.p.on ? '1' : '0', this.x2, this.y2 + 0.5, { bold: true, size: 13 });
-    if (this.p.name) { const dx = this.x2 - this.x1, dy = this.y2 - this.y1, L = Math.hypot(dx, dy) || 1; D.text(this.p.name, this.x2 + dx / L * 22, this.y2 + dy / L * 18, { size: 10.5, color: '#ffd479' }); }
+    if (this.p.name) { const dx = this.x2 - this.x1, dy = this.y2 - this.y1, L = Math.hypot(dx, dy) || 1; D.text(this.p.name, this.x2 + dx / L * 22, this.y2 + dy / L * 18, { size: 10.5, color: D.colName }); }
   }
   info() { return [['Zustand', this.p.on ? '1 (High)' : '0 (Low)'], ['U', fmtSI(this.vn(0), 'V')]]; }
 }
@@ -925,7 +945,7 @@ class LogicOut extends El {
     if (on) D.glow(this.x2, this.y2, 18, 'rgba(255,80,60,A)', 0.8);
     D.circle(this.x2, this.y2, 10, D.fg(), 2, on ? '#ff5a3c' : D.colBody);
     D.text(on ? '1' : '0', this.x2, this.y2 + 0.5, { bold: true, size: 12, color: on ? '#fff' : undefined });
-    if (this.p.name) { const dx = this.x2 - this.x1, dy = this.y2 - this.y1, L = Math.hypot(dx, dy) || 1; D.text(this.p.name, this.x2 + dx / L * 22, this.y2 + dy / L * 18, { size: 10.5, color: '#ffd479' }); }
+    if (this.p.name) { const dx = this.x2 - this.x1, dy = this.y2 - this.y1, L = Math.hypot(dx, dy) || 1; D.text(this.p.name, this.x2 + dx / L * 22, this.y2 + dy / L * 18, { size: 10.5, color: D.colName }); }
   }
   info() { return [['Zustand', this.vn(0) > this.p.vh / 2 ? '1' : '0'], ['U', fmtSI(this.vn(0), 'V')]]; }
 }
@@ -946,7 +966,7 @@ class Clock extends El {
     D.rect(this.x2 - 12, this.y2 - 10, 24, 20, D.fg(), 2, D.colBody);
     D.poly([[this.x2 - 8, this.y2 + 5], [this.x2 - 4, this.y2 + 5], [this.x2 - 4, this.y2 - 5], [this.x2 + 3, this.y2 - 5], [this.x2 + 3, this.y2 + 5], [this.x2 + 8, this.y2 + 5]], D.fg(), 1.5);
     const dx = this.x2 - this.x1, dy = this.y2 - this.y1, L = Math.hypot(dx, dy) || 1;
-    if (D.showVals) D.text(fmtSI(+this.p.f, 'Hz'), this.x2 + dx / L * 28, this.y2 + dy / L * 20 - (Math.abs(dy) < 1 ? 0 : 0), { size: 10, color: '#9fb0c2' });
+    if (D.showVals) D.text(fmtSI(+this.p.f, 'Hz'), this.x2 + dx / L * 28, this.y2 + dy / L * 20 - (Math.abs(dy) < 1 ? 0 : 0), { size: 10, color: D.colVal });
   }
   info() { return [['f', fmtSI(+this.p.f, 'Hz')], ['U', fmtSI(this.vn(0), 'V')]]; }
 }
@@ -1037,7 +1057,7 @@ class Seg7 extends El {
   body(ctx, T) {
     for (let i = 0; i < 7; i++) this.lead(i, -16, -48 + i * 16);
     D.rect(-16, -58, 64, 116, D.fg(), 2, '#0b0e12');
-    for (let i = 0; i < 7; i++) T('abcdefg'[i], -10, -48 + i * 16, { size: 9, color: '#7f8b99' });
+    for (let i = 0; i < 7; i++) T('abcdefg'[i], -10, -48 + i * 16, { size: 9, color: D.colMut });
     const on = i => this.vn(i) > this.p.vh / 2;
     const segs = [[6, -40, 36, -40], [38, -38, 38, -4], [38, 4, 38, 38], [6, 40, 36, 40], [4, 4, 4, 38], [4, -38, 4, -4], [6, 0, 36, 0]];
     segs.forEach((s, i) => {
@@ -1092,7 +1112,7 @@ class RelayBase extends El {
     this.lead(0, x, -12); this.lead(1, x, 12);
     D.rect(x - 12, -12, 24, 24, D.fg(), 2, this.en ? '#2e7d32' : D.colBody);
     if (label) T(label, x, 0, { size: 9, bold: true });
-    T('A1', x - 20, -26, { size: 8.5, color: '#7f8b99' }); T('A2', x - 20, 26, { size: 8.5, color: '#7f8b99' });
+    T('A1', x - 20, -26, { size: 8.5, color: D.colMut }); T('A2', x - 20, 26, { size: 8.5, color: D.colMut });
   }
   // Schließer/Öffner vertikal bei x zwischen Terminal i (oben) und j (unten)
   drawContact(x, i, j, closed, nc, ti, tj, T) {
@@ -1102,7 +1122,7 @@ class RelayBase extends El {
     if (nc) D.line(x, -12, x + 9, -12, D.vc(this.vn(i)), 2);
     if (closed) D.line(x, 12, nc ? x + 8 : x + 1, -12, c, 2.5);
     else D.line(x, 12, nc ? x - 2 : x - 12, nc ? -6 : -9, c, 2.5);
-    T(ti, x - 9, -26, { size: 8.5, color: '#7f8b99' }); T(tj, x - 9, 26, { size: 8.5, color: '#7f8b99' });
+    T(ti, x - 9, -26, { size: 8.5, color: D.colMut }); T(tj, x - 9, 26, { size: 8.5, color: D.colMut });
   }
   info() { return [['Spule', this.en ? 'angezogen' : 'abgefallen'], ['I Spule', fmtSI(this.ic, 'A')], ['U Spule', fmtSI(this.vn(0) - this.vn(1), 'V')]]; }
   getV() { return this.vn(0) - this.vn(1); }
@@ -1121,8 +1141,8 @@ class Relay extends RelayBase {
     D.circle(48, 12, 2, c, 1.5, c);
     D.line(48, 12, this.en ? 62 : 34, -10, c, 2.5);
     D.line(32, -12, 38, -12, D.vc(this.vn(3)), 2);
-    ctx.setLineDash([3, 3]); D.line(-20, 0, this.en ? 55 : 41, 0, '#6b7785', 1.2); ctx.setLineDash([]);
-    T('11', 58, 30, { size: 8.5, color: '#7f8b99' }); T('12', 22, -26, { size: 8.5, color: '#7f8b99' }); T('14', 74, -26, { size: 8.5, color: '#7f8b99' });
+    ctx.setLineDash([3, 3]); D.line(-20, 0, this.en ? 55 : 41, 0, D.colMech, 1.2); ctx.setLineDash([]);
+    T('11', 58, 30, { size: 8.5, color: D.colMut }); T('12', 22, -26, { size: 8.5, color: D.colMut }); T('14', 74, -26, { size: 8.5, color: D.colMut });
     this.nameText(T, -32, -46);
   }
 }
@@ -1138,7 +1158,7 @@ class Contactor extends RelayBase {
     this.drawContact(0, 2, 3, this.en, false, '13', '14', T);
     this.drawContact(32, 4, 5, this.en, false, '23', '24', T);
     this.drawContact(64, 6, 7, !this.en, true, '31', '32', T);
-    ctx.setLineDash([3, 3]); D.line(-36, 0, 70, 0, '#6b7785', 1.2); ctx.setLineDash([]);
+    ctx.setLineDash([3, 3]); D.line(-36, 0, 70, 0, D.colMech, 1.2); ctx.setLineDash([]);
     this.nameText(T, -48, -46);
   }
 }
@@ -1176,11 +1196,11 @@ class TimerRelay extends RelayBase {
     D.circle(48, 12, 2, c, 1.5, c);
     D.line(48, 12, this.out ? 62 : 34, -10, c, 2.5);
     D.line(32, -12, 38, -12, D.vc(this.vn(3)), 2);
-    ctx.setLineDash([3, 3]); D.line(-20, 0, this.out ? 55 : 41, 0, '#6b7785', 1.2); ctx.setLineDash([]);
-    T('15', 58, 30, { size: 8.5, color: '#7f8b99' }); T('16', 22, -26, { size: 8.5, color: '#7f8b99' }); T('18', 74, -26, { size: 8.5, color: '#7f8b99' });
+    ctx.setLineDash([3, 3]); D.line(-20, 0, this.out ? 55 : 41, 0, D.colMech, 1.2); ctx.setLineDash([]);
+    T('15', 58, 30, { size: 8.5, color: D.colMut }); T('16', 22, -26, { size: 8.5, color: D.colMut }); T('18', 74, -26, { size: 8.5, color: D.colMut });
     this.nameText(T, -32, -46);
     const r = this.remaining();
-    T((this.p.mode === 'ton' ? 'anzugsverz. ' : 'abfallverz. ') + fmtSI(+this.p.T, 's') + (r !== null && r > 0 ? '  ⏱ ' + r.toFixed(1) + ' s' : ''), 16, 46, { size: 9.5, color: '#9fb0c2' });
+    T((this.p.mode === 'ton' ? 'anzugsverz. ' : 'abfallverz. ') + fmtSI(+this.p.T, 's') + (r !== null && r > 0 ? '  ⏱ ' + r.toFixed(1) + ' s' : ''), 16, 46, { size: 9.5, color: D.colVal });
   }
   info() { const r = this.remaining(); return super.info().concat([['Kontakt', this.out ? 'geschaltet' : 'Ruhelage'], ['Restzeit', r === null ? '—' : r.toFixed(2) + ' s']]); }
 }
