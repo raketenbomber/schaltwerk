@@ -130,4 +130,38 @@ function gaussSolve(A0, b0) {
   return { ok: true, steps, x, back, U: A, c: b };
 }
 
-if (typeof module !== 'undefined') module.exports = { buildNodal, gaussSolve };
+// Klassisches Gauß-Schema: pro Schritt ein Block, jede Zeile mit Faktor α_i = −a_ik / a_kk
+function gaussScheme(A0, b0) {
+  const n = A0.length, eps = 1e-12;
+  let rows = A0.map((r, i) => ({ a: r.slice(), b: b0[i], no: i + 1, pr: 0 }));
+  const blocks = [], tri = [];
+  for (let k = 0; k < n; k++) {
+    let swap = null;
+    if (Math.abs(rows[0].a[k]) < eps) {
+      const p = rows.findIndex(r => Math.abs(r.a[k]) > eps);
+      if (p < 0) return { ok: false, blocks, msg: `Kein Pivotelement ≠ 0 in Spalte ${k + 1} – das System ist nicht eindeutig lösbar (z. B. Knoten ohne Verbindung zur Masse).` };
+      [rows[0], rows[p]] = [rows[p], rows[0]];
+      swap = [rows[p].no, rows[0].no];
+    }
+    const piv = rows[0];
+    const block = { k, swap, rows: rows.map((r, i) => ({ no: r.no, pr: r.pr, a: r.a.slice(), b: r.b, alpha: i === 0 ? null : -r.a[k] / piv.a[k], piv: i === 0 })) };
+    blocks.push(block);
+    tri.push(piv);
+    rows = rows.slice(1).map(r => {
+      const al = -r.a[k] / piv.a[k];
+      if (Math.abs(al) < eps) return r;
+      const a = r.a.map((v, j) => j === k ? 0 : v + al * piv.a[j]);
+      return { a, b: r.b + al * piv.b, no: r.no, pr: r.pr + 1 };
+    });
+  }
+  const x = new Array(n).fill(0), back = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const r = tri[i]; let s = r.b; const parts = [];
+    for (let j = i + 1; j < n; j++) if (Math.abs(r.a[j]) > eps) { s -= r.a[j] * x[j]; parts.push({ j, a: r.a[j] }); }
+    x[i] = s / r.a[i];
+    back.push({ i, parts, b: r.b, aii: r.a[i], x: x[i], no: r.no, pr: r.pr });
+  }
+  return { ok: true, blocks, x, back };
+}
+
+if (typeof module !== 'undefined') module.exports = { buildNodal, gaussSolve, gaussScheme };

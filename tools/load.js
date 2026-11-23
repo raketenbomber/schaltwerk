@@ -7,5 +7,5 @@ const ctx = { console, Math, setTimeout, TextEncoder, TextDecoder, btoa: s => Bu
 vm.createContext(ctx);
 vm.runInContext(src + '\n;globalThis.__x = {Sim, ELS, El, D, fmtSI, parseSI, compileST, arduinoToJS, compileArduino, ' +
   (src.includes('function serialize') ? 'serialize, deserialize, importFalstad, lzDecompressURI, ' : '') +
-  (src.includes('const EXAMPLES') ? 'EXAMPLES, ' : '') + 'equivResistance, rnetExpr, buildNodal, gaussSolve, ' + '};', ctx);
+  (src.includes('const EXAMPLES') ? 'EXAMPLES, ' : '') + 'equivResistance, rnetExpr, buildNodal, gaussSolve, gaussScheme, ' + '};', ctx);
 module.exports = ctx.__x;

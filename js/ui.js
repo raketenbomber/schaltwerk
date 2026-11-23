@@ -1050,68 +1050,60 @@
     let sys;
     try { sys = buildNodal(sim); } catch (e) { return toast('Gleichungssystem konnte nicht aufgestellt werden: ' + e.message, 4000); }
     const n = sys.A.length;
-    let h = '<div class="eqdlg gauss">';
-    h += `<div class="eqrules"><b>Knotenpotentialverfahren:</b> Für jeden Knoten gilt die Knotenregel (Summe der abfließenden Ströme = 0). Unbekannte sind die Knotenpotentiale φ gegen Masse (0 V) und die Ströme durch Spannungsquellen bzw. geschlossene Schalter.<br>
-Einheiten: Leitwerte in <b>mS</b> (1/kΩ), Spannungen in <b>V</b>, Ströme in <b>mA</b>. Die Knotennummern sind auf der Schaltung violett markiert.</div>`;
-    if (!n) { h += '<p class="eqwarn">Keine passenden Bauteile gefunden – das Verfahren braucht Widerstände und Quellen.</p></div>'; return openDlg({ title: 'Gauß-Verfahren', body: h, buttons: [{ label: 'Schließen', pri: true }] }); }
-    // Knotenliste
-    h += '<h4>1. Knoten und Unbekannte</h4><table class="kt"><tr><th>Knoten</th><th>Potential</th><th>angeschlossen</th></tr>' +
-      sys.nodes.map((nd, i) => `<tr><td>${i + 1}</td><td>φ${i + 1}</td><td>${esc([...new Set(sys.rows[i].terms)].join(', ') || '—')}</td></tr>`).join('') +
-      '<tr><td>0</td><td>0 V</td><td>Masse (Bezugspunkt)</td></tr></table>';
+    const close = [{ label: showNodes ? 'Knotennummern aus' : 'Knotennummern an', fn: () => { showNodes = !showNodes; markDirty(); } }, { label: 'Schließen', pri: true }];
+    if (!n) return openDlg({ title: 'Gauß-Verfahren', body: '<p>Keine Widerstände oder Quellen gefunden.</p>', buttons: close });
+    const V = sys.vars.map(v => esc(v.name));
+    const rn = (no, pr) => `(${no}${pr <= 3 ? ['', '′', '″', '‴'][pr] : '^' + pr})`;
+    let h = '<div class="eqdlg gauss simple">';
+    // kurze Hinweise
     const warn = [];
-    if (sys.unsupported.length) warn.push('Nicht im Gleichungssystem (nichtlinear/komplex): ' + sys.unsupported.map(([t, c]) => c + '× ' + t).join(', ') + ' – Ergebnisse können deshalb von der Simulation abweichen.');
-    if (sys.omitted.length) warn.push('Weggelassen: ' + [...new Set(sys.omitted)].join(', ') + '.');
-    for (const t of sys.notes) warn.push(t);
-    if (warn.length) h += '<ul class="eqnotes">' + warn.map(w => `<li>${esc(w)}</li>`).join('') + '</ul>';
-    // Gleichungen
-    h += '<h4>2. Gleichungssystem</h4><div class="eqlist">' + sys.rows.map((r, i) => `<div><span class="eqlbl">${esc(r.name)}:</span> <span class="eqf">${eqText(sys, i)}</span></div>`).join('') + '</div>';
-    h += '<h4>3. Erweiterte Koeffizientenmatrix [A | b]</h4>' + matTable(sys, sys.A, sys.b, [...Array(n).keys()]);
-    const res = gaussSolve(sys.A, sys.b);
-    // Elimination
-    const elim = res.steps.filter(s => s.kind === 'elim');
-    h += `<h4>4. Gauß-Elimination (Vorwärts)</h4>`;
-    const many = n > 8;
-    elim.forEach((st, si) => {
-      const k = st.k;
-      let d = `<div class="gstep"><div class="eqst">Schritt ${si + 1}: Spalte ${k + 1} (${esc(sys.vars[k].name)}) – Pivotelement a<sub>${k + 1}${k + 1}</sub> = ${fmtN(st.A[k][k])}</div>`;
-      if (st.swapped) d += `<div class="gop">Z${st.swapped[0] + 1} ↔ Z${st.swapped[1] + 1} (Zeilentausch, weil das Pivotelement 0 war)</div>`;
-      d += st.ops.map(o => `<div class="gop">Z${o.i + 1} ← Z${o.i + 1} ${o.f < 0 ? '+' : '−'} ${fmtN(Math.abs(o.f))} · Z${o.k + 1}</div>`).join('');
-      d += matTable(sys, st.A, st.b, st.ord, { pivot: [k, k], changed: st.changed, pivotRow: k }) + '</div>';
-      h += many ? `<details${si === elim.length - 1 ? ' open' : ''}><summary>Schritt ${si + 1}: Spalte ${k + 1}</summary>${d}</details>` : d;
+    if (sys.unsupported.length) warn.push('Nicht berücksichtigt: ' + sys.unsupported.map(([t, c]) => c + '× ' + t).join(', '));
+    if (sys.omitted.length) warn.push('Weggelassen: ' + [...new Set(sys.omitted)].join(', '));
+    h += `<p class="gsub">Unbekannte: ${V.join(', ')} · Leitwerte in mS, Ströme in mA, Spannungen in V · Knotennummern sind auf der Schaltung eingeblendet.</p>`;
+    if (warn.length) h += `<p class="eqnotes">${warn.map(esc).join('<br>')}</p>`;
+    // 1. Gleichungen
+    h += '<h4>1. Gleichungen</h4><div class="eqlist">' + sys.rows.map((r, i) => `<div><span class="gno">(${i + 1})</span><span class="eqf">${eqText(sys, i)}</span></div>`).join('') + '</div>';
+    // 2. Gauß-Schema
+    const sc = gaussScheme(sys.A, sys.b);
+    h += '<h4>2. Gauß-Schema</h4><p class="gsub">Pro Schritt: neue Zeile = Zeile + α<sub>i</sub> · Pivotzeile, mit α<sub>i</sub> = − a<sub>ik</sub> / a<sub>kk</sub></p>';
+    h += '<div class="mtwrap"><table class="mt gs"><thead><tr><th>Zeile</th>' + V.map(v => `<th>${v}</th>`).join('') + '<th class="rs">=</th><th class="al">α<sub>i</sub></th></tr></thead>';
+    sc.blocks.forEach((bl, bi) => {
+      h += `<tbody class="blk"><tr class="bh"><td colspan="${n + 3}">Schritt ${bi + 1} – Spalte ${V[bl.k]} eliminieren${bl.swap ? ` (Zeilen ${bl.swap[1]} und ${bl.swap[0]} getauscht)` : ''}</td></tr>`;
+      for (const r of bl.rows) {
+        h += `<tr class="${r.piv ? 'pvr' : ''}"><th>${rn(r.no, r.pr)}</th>`;
+        for (let j = 0; j < n; j++) {
+          const v = r.a[j];
+          const cls = j < bl.k ? 'z' : (r.piv && j === bl.k ? 'pv' : '');
+          h += `<td class="${cls}">${j < bl.k ? '' : fmtN(v)}</td>`;
+        }
+        h += `<td class="rs">${fmtN(r.b)}</td><td class="al">${r.piv ? '<span class="pvl">Pivot</span>' : (Math.abs(r.alpha) < 1e-12 ? '0' : fmtN(r.alpha))}</td></tr>`;
+      }
+      h += '</tbody>';
     });
-    if (!elim.length) h += '<p class="eqsmall">Die Matrix hat bereits Dreiecksform.</p>';
-    if (!res.ok) { h += `<p class="eqwarn">${esc(res.msg)}</p></div>`; return openDlg({ title: 'Gauß-Verfahren', body: h, wide: true, buttons: [{ label: 'Schließen', pri: true }] }); }
-    // Rückwärtseinsetzen
-    h += '<h4>5. Rückwärtseinsetzen</h4><div class="eqlist">';
-    for (const bk of res.back) {
+    h += '</table></div>';
+    if (!sc.ok) { h += `<p class="eqwarn">${esc(sc.msg)}</p></div>`; return openDlg({ title: 'Gauß-Verfahren', body: h, wide: true, buttons: close }); }
+    // 3. Rückwärts einsetzen
+    h += '<h4>3. Rückwärts einsetzen</h4><div class="eqlist">';
+    for (const bk of sc.back) {
       const v = sys.vars[bk.i];
-      const num = bk.parts.length ? `(${fmtN(bk.bi)}${bk.parts.map(p => ` ${p.a < 0 ? '+' : '−'} ${fmtN(Math.abs(p.a))}·${fmtN(res.x[p.j])}`).join('')})` : fmtN(bk.bi);
-      const sym = bk.parts.length ? `(b${bk.i + 1}${bk.parts.map(p => ` − a<sub>${bk.i + 1}${p.j + 1}</sub>·${esc(sys.vars[p.j].name)}`).join('')})` : `b${bk.i + 1}`;
-      h += `<div class="eqf">${esc(v.name)} = ${sym} / a<sub>${bk.i + 1}${bk.i + 1}</sub> = ${num} / ${fmtN(bk.aii)} = <b>${fmtN(bk.x)} ${v.unit}</b></div>`;
+      const num = bk.parts.length ? `(${fmtN(bk.b)}${bk.parts.map(p => ` ${p.a < 0 ? '+' : '−'} ${fmtN(Math.abs(p.a))} · ${fmtN(sc.x[p.j])}`).join('')}) / ${fmtN(bk.aii)}` : `${fmtN(bk.b)} / ${fmtN(bk.aii)}`;
+      h += `<div><span class="gno">${rn(bk.no, bk.pr)}</span><span class="eqf">${esc(v.name)} = ${num} = <b>${fmtN(bk.x)} ${v.unit}</b></span></div>`;
     }
     h += '</div>';
-    // Ergebnis
-    h += '<h4>6. Ergebnis</h4><table class="kt res"><tr><th>Größe</th><th>Gauß</th><th>Simulation</th></tr>';
-    sys.vars.forEach((v, i) => {
-      let simv = '—';
-      if (v.node !== undefined) simv = fmtN(sim.v(v.node)) + ' V';
-      else if (v.br && v.br.el) { const el = v.br.el; const c = el.type === 'rail' ? -el.cur : el.cur; if (isFinite(c)) simv = fmtN(c * 1000) + ' mA'; }
-      h += `<tr><td>${esc(v.name)}</td><td><b>${fmtN(res.x[i])} ${v.unit}</b></td><td>${simv}</td></tr>`;
-    });
-    h += '</table>';
-    // Zweigströme
+    // 4. Ergebnis
+    h += '<h4>4. Ergebnis</h4><div class="gres">' + sys.vars.map((v, i) => {
+      let chk = '';
+      if (v.node !== undefined) chk = Math.abs(sim.v(v.node) - sc.x[i]) < 1e-3 * Math.max(1, Math.abs(sc.x[i])) ? '<span class="ok">✓</span>' : `<span class="eqsmall">Sim: ${fmtN(sim.v(v.node))}</span>`;
+      return `<div><span>${esc(v.name)}</span><b>${fmtN(sc.x[i])} ${v.unit}</b>${chk}</div>`;
+    }).join('') + '</div>';
     const gbr = sys.branches.filter(b => b.type === 'G');
     if (gbr.length) {
-      const phi = nd => nd === 0 ? 0 : res.x[sys.nidx.get(nd)];
-      h += '<h4>7. Ströme und Spannungen an den Widerständen</h4><table class="kt res"><tr><th>Bauteil</th><th>U = φ<sub>a</sub> − φ<sub>b</sub></th><th>I = U · G</th><th>P = U · I</th></tr>';
-      for (const br of gbr) {
-        const U = phi(br.a) - phi(br.b), I = U * br.val;
-        h += `<tr><td>${esc(br.name)}</td><td>${fmtN(U)} V</td><td>${fmtN(I * 1000)} mA</td><td>${esc(fmtSI(U * I, 'W'))}</td></tr>`;
-      }
-      h += '</table>';
+      const phi = nd => nd === 0 ? 0 : sc.x[sys.nidx.get(nd)];
+      h += '<details class="gmore"><summary>Ströme in den Widerständen</summary><table class="kt res"><tr><th>Bauteil</th><th>U</th><th>I</th></tr>' +
+        gbr.map(br => { const U = phi(br.a) - phi(br.b); return `<tr><td>${esc(br.name)}</td><td>${fmtN(U)} V</td><td>${fmtN(U * br.val * 1000)} mA</td></tr>`; }).join('') + '</table></details>';
     }
     h += '</div>';
-    openDlg({ title: `Gauß-Verfahren – ${n} Gleichungen mit ${n} Unbekannten`, body: h, wide: true, buttons: [{ label: showNodes ? 'Knotennummern ausblenden' : 'Knotennummern zeigen', fn: () => { showNodes = !showNodes; markDirty(); } }, { label: 'Schließen', pri: true }] });
+    openDlg({ title: `Gauß-Verfahren (${n} × ${n})`, body: h, wide: true, buttons: close });
   }
 
   let hoverT = 0;
