@@ -458,7 +458,7 @@ class PLC extends El {
     return r;
   }
 }
-PLC.title = 'SPS (8 DE / 8 DA / 2 AE)'; PLC.box = [-160, -64, 160, 64]; PLC.namePrefix = 'A';
+PLC.title = 'SPS (8 DE / 8 DA / 2 AE)'; PLC.ownMeas = true; PLC.termNames = ['L+', 'M', 'I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7', 'Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7', 'AI0', 'AI1']; PLC.box = [-160, -64, 160, 64]; PLC.namePrefix = 'A';
 PLC.props = [{ k: 'name', l: 'Bezeichnung', t: 'text' }, { k: 'run', l: 'RUN (sonst STOP)', t: 'bool' }, { k: 'cycle', l: 'Zykluszeit (ms)' }, { k: 'code', l: 'Programm (Strukturierter Text)', t: 'code', lang: 'st' }];
 regEl('plc', PLC);
 

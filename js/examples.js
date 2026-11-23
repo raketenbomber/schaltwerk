@@ -200,6 +200,25 @@ const EXAMPLES = [
     ],
   },
   {
+    cat: 'Messtechnik', name: 'Messtechnik: Wattmeter, Multimeter, Tastköpfe', s: { dt: 1e-5, speed: 0.02 },
+    e: [
+      ['text', 32, 0, { text: 'RC-Last an 12 V~ / 50 Hz: Wattmeter zeigt P, S und cos φ – Maus über Bauteile halten', size: 14 }],
+      ['acsrc', 96, 320, 96, 96, { wf: 'sine', V: 16.97, f: 50 }],
+      ['wire', 96, 96, 112, 96],
+      ['wattmeter', 160, 96, { name: 'P1' }],
+      ['resistor', 208, 96, 336, 96, { R: 100 }],
+      ['capacitor', 336, 96, 336, 320, { C: 22e-6 }],
+      ['wire', 336, 320, 160, 320], ['wire', 160, 320, 96, 320], ['wire', 160, 144, 160, 320],
+      ['ground', 96, 320, 96, 352],
+      ['wire', 336, 96, 432, 96],
+      ['multimeter', 432, 96, 432, 320, { mode: 'vac', name: 'U_C' }],
+      ['wire', 432, 320, 336, 320],
+      ['freqcounter', 96, 96, 96, 48, {}],
+      ['probe', 96, 96, 48, 64, { ch: 1 }],
+      ['probe', 336, 96, 368, 48, { ch: 2 }],
+    ],
+  },
+  {
     cat: 'Halbleiter', name: 'Transistor als Schalter', s: { dt: 5e-6, speed: 0.001 },
     e: [
       ['text', 48, 16, { text: 'NPN-Transistor schaltet eine LED – Schalter S1 betätigen', size: 14 }],

@@ -7,6 +7,8 @@ Schaltwerk ist ein Schaltungssimulator, der komplett im Browser läuft. Er ist v
 - **VPS (verbindungsprogrammierte Steuerung):** Schützspulen, Schließer/Öffner in aufgelöster Darstellung, Zeitrelais (anzugs- und abfallverzögert), Taster, Not-Aus, Meldeleuchten und Motoren.
 - **Teilen per Link:** Die ganze Schaltung steckt komprimiert im Link, inklusive aller Programme. Es wird kein Server gebraucht.
 - **Falstad-Import:** Falstad-Links (`?ctz=…`) oder Falstad-Text einfügen. Grundbauteile werden übernommen.
+- **Messtechnik:** Multimeter (V⎓, V~, A⎓, A~, Ω, Durchgang), Volt- und Amperemeter, Wattmeter (P, S, cos φ), Frequenzzähler und Oszilloskop-Tastköpfe CH1–CH4, die automatisch auf dem Oszilloskop erscheinen
+- **Datenbox beim Überfahren mit der Maus:** Kennwerte, aktuelle Werte, gemittelte Messwerte (Mittelwert, Effektivwert, Spitze-Spitze, Frequenz) und die Potentiale aller Anschlüsse. Auf dem Handy erscheinen die Daten nach Antippen im Infofeld.
 - **Stift** zum Zeichnen und Markieren: 9 Farben plus eigene Farbe, 3 Strichstärken, Radierer. Zeichnungen werden beim Teilen mitgespeichert.
 - Oszilloskop mit 4 Kanälen, serielle Konsole, Rückgängig/Wiederholen, Kopieren/Einfügen, automatisches Zwischenspeichern
 - Läuft auf **Desktop und Handy**: Touch-Bedienung, Pinch-Zoom und ein Bedienmodus zum reinen Schalten
@@ -121,7 +123,7 @@ Für MCU-Ausgänge gibt es zusätzlich kompakte Bauteile (Relais mit Wechsler, S
 
 ## 📚 Beispiele (Menü „Beispiele“)
 
-LED mit Vorwiderstand · Spannungsteiler · RC-Glied · LC-Schwingkreis · Transistor als Schalter · invertierender OPV · Halbaddierer · MCU mit Taster und millis() · Lauflicht · PWM-Dimmer mit seriellem Monitor · MCU schaltet Relais · SPS-Selbsthaltung · SPS-Ampel (Schrittkette) · SPS-Zähler mit Analogeingang · Schütz-Selbsthaltung · Treppenhauslicht · Wendeschützschaltung mit Verriegelung
+LED mit Vorwiderstand · Messtechnik (Wattmeter, Multimeter, Tastköpfe) · Spannungsteiler · RC-Glied · LC-Schwingkreis · Transistor als Schalter · invertierender OPV · Halbaddierer · MCU mit Taster und millis() · Lauflicht · PWM-Dimmer mit seriellem Monitor · MCU schaltet Relais · SPS-Selbsthaltung · SPS-Ampel (Schrittkette) · SPS-Zähler mit Analogeingang · Schütz-Selbsthaltung · Treppenhauslicht · Wendeschützschaltung mit Verriegelung
 
 ## 🧮 Technik
 

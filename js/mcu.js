@@ -290,7 +290,7 @@ class MCU extends El {
   }
   getV() { return this.pinV(11); }
 }
-MCU.title = 'Mikrocontroller (Arduino-ähnlich)'; MCU.box = [-64, -130, 64, 130]; MCU.namePrefix = 'U';
+MCU.title = 'Mikrocontroller (Arduino-ähnlich)'; MCU.ownMeas = true; MCU.termNames = MCU_PIN_NAMES; MCU.box = [-64, -130, 64, 130]; MCU.namePrefix = 'U';
 MCU.props = [{ k: 'name', l: 'Bezeichnung', t: 'text' }, { k: 'code', l: 'Programm (Arduino-C)', t: 'code', lang: 'arduino' }];
 regEl('mcu', MCU);
 

@@ -16,7 +16,7 @@
   const sim = new Sim();
   El.sim = sim;
   const circ = { speed: 0.001 };                // Schaltungs-Einstellungen (werden gespeichert)
-  const prefs = Object.assign({ showV: true, showVals: true, dots: true, sym: 'din', dotSpeed: 1, grid: true, penColor: '#ff5252', penW: 4 }, store.get('schaltwerk.prefs', {}));
+  const prefs = Object.assign({ showV: true, showVals: true, dots: true, sym: 'din', dotSpeed: 1, grid: true, hover: true, penColor: '#ff5252', penW: 4 }, store.get('schaltwerk.prefs', {}));
   const view = { s: 1.4, ox: 40, oy: 40 };
   let running = true, tool = 'select', placeEntry = null, lock = false;
   const selection = new Set();
@@ -34,6 +34,10 @@
       ['capacitor', 'Kondensator'], ['inductor', 'Spule'], ['switch', 'Schalter'], ['spdt', 'Wechsel­schalter'],
       ['pushno', 'Taster'], ['lamp', 'Lampe'], ['motor', 'Motor', { R: 12, In: 1 }], ['voltmeter', 'Voltmeter'],
       ['ammeter', 'Ampere­meter'], ['text', 'Text']]],
+    ['Messtechnik', [
+      ['multimeter', 'Multimeter V⎓'], ['multimeter', 'Multimeter V~', { mode: 'vac' }], ['multimeter', 'Multimeter A⎓', { mode: 'adc' }],
+      ['multimeter', 'Multimeter A~', { mode: 'aac' }], ['multimeter', 'Ohmmeter', { mode: 'ohm' }], ['multimeter', 'Durchgangs­prüfer', { mode: 'cont' }],
+      ['voltmeter', 'Voltmeter'], ['ammeter', 'Ampere­meter'], ['wattmeter', 'Wattmeter'], ['freqcounter', 'Frequenz­zähler'], ['probe', 'Oszi-Tastkopf']]],
     ['Halbleiter', [
       ['diode', 'Diode'], ['zener', 'Z-Diode'], ['led', 'LED'], ['led', 'LED grün', { color: '#34c759' }],
       ['npn', 'NPN'], ['pnp', 'PNP'], ['nmos', 'N-MOSFET'], ['pmos', 'P-MOSFET'], ['opamp', 'OPV']]],
@@ -288,6 +292,7 @@
   let saveTimer = null;
   function changed() {
     sim.needAnalyze = true; markDirty();
+    try { syncProbes(); } catch (e) { }
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => store.set('schaltwerk.autosave', serialize(sim.els, circSettings())), 600);
   }
@@ -311,6 +316,7 @@
       for (const o of sim.els) { const m = String(o.p.name || '').match(new RegExp('^' + pre + '(\\d+)$')); if (m) n = Math.max(n, +m[1]); }
       e.p.name = pre + (n + 1);
     }
+    if (e.type === 'probe') { const used = sim.els.filter(o => o.type === 'probe').map(o => +o.p.ch); e.p.ch = [1, 2, 3, 4].find(c => !used.includes(c)) || 1; }
     if ((e.type === 'contactno' || e.type === 'contactnc')) {
       const coils = sim.els.filter(o => o.isCoil);
       if (coils.length) e.p.ref = coils[coils.length - 1].p.name;
@@ -365,6 +371,7 @@
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('pointerdown', e => {
     closeMenu();
+    $('#hoverBox').classList.add('hidden');
     try { cv.setPointerCapture(e.pointerId); } catch (er) { }
     const [sx, sy] = evPos(e);
     ptrs.set(e.pointerId, { sx, sy });
@@ -442,7 +449,8 @@
           if (C.kind === 'fixed' || C.kind === 'text') { const x = snap(wx), y = snap(wy); if (!ghost || ghost.x1 !== x || ghost.y1 !== y) { ghost = makeEl(placeEntry.type, x, y, 0, 0, placeEntry.p); markDirty(); } }
         }
         const h = hitTest(wx, wy);
-        if (h !== hoverEl) { hoverEl = h; if (!selection.size) showInfo(true); cv.style.cursor = tool !== 'select' ? 'crosshair' : h ? (h.interactive || h.constructor.momentary ? 'pointer' : 'move') : 'default'; }
+        if (h !== hoverEl) { hoverEl = h; cv.style.cursor = tool !== 'select' ? 'crosshair' : h ? (h.interactive || h.constructor.momentary ? 'pointer' : 'move') : 'default'; refreshHover(true); }
+        placeHover(sx, sy);
       }
       return;
     }
@@ -550,7 +558,7 @@
   }
   cv.addEventListener('pointerup', endPointer);
   cv.addEventListener('pointercancel', endPointer);
-  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag) { ghost = null; hoverEl = null; markDirty(); } });
+  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag) { ghost = null; hoverEl = null; refreshHover(true); markDirty(); } });
   cv.addEventListener('dblclick', e => {
     const [sx, sy] = evPos(e), [wx, wy] = toWorld(sx, sy);
     const h = hitTest(wx, wy);
@@ -745,6 +753,7 @@
     if (running) {
       if (sim.needAnalyze) { try { sim.analyze(); } catch (e) { console.error(e); } }
       if (!sim.err) {
+        sim.speedHint = circ.speed;
         stepAcc += circ.speed * dtR / sim.dt;
         let n = Math.floor(stepAcc); stepAcc -= n;
         if (n > 500000) n = 500000;
@@ -753,6 +762,7 @@
         for (; done < n; done++) {
           if (!sim.step()) break;
           scopeTick();
+          trackStats();
           if ((done & 31) === 31 && performance.now() - t0 > 24) { done++; break; }
         }
         lagging = done < n && !sim.err && n - done > 50;
@@ -777,7 +787,7 @@
     }
     if (dirty) { dirty = false; try { render(); } catch (e) { console.error(e); } }
     if (scopeDirty && !$('#bottom').classList.contains('hidden')) { scopeDirty = false; renderScope(); }
-    if (ts - infoT > 200) { infoT = ts; refreshInfo(); }
+    if (ts - infoT > 200) { infoT = ts; refreshInfo(); refreshHover(); }
   }
 
   function toggleRun(v) {
@@ -795,7 +805,7 @@
   // ---------- Infofeld ----------
   let infoEl = null;
   function showInfo(force) {
-    const el = selection.size === 1 ? [...selection][0] : (!selection.size ? hoverEl : null);
+    const el = selection.size === 1 ? [...selection][0] : null;
     const box = $('#info');
     if (selection.size > 1) {
       box.classList.remove('hidden');
@@ -807,7 +817,7 @@
     infoEl = el;
     box.classList.remove('hidden');
     const C = el.constructor, sel = selection.has(el);
-    let h = `<h4>${esc(C.title)}${el.p.name ? ' – ' + esc(el.p.name) : ''}</h4><table id="infoTab"></table>`;
+    let h = `<h4>${esc(C.title)}${el.p.name ? ' – ' + esc(el.p.name) : ''}</h4><div id="infoTab" class="fdata"></div>`;
     if (C.adjust && sel) h += `<input id="infoRange" type="range" min="0" max="1" step="0.005" value="${el.p[C.adjust]}">`;
     if (sel) {
       h += '<div class="btns">';
@@ -848,10 +858,100 @@
   function refreshInfo() {
     const tab = $('#infoTab');
     if (!tab || !infoEl) return;
-    let rows = [];
-    try { rows = infoEl.info(); } catch (e) { }
-    const h = rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('');
+    const h = fullData(infoEl);
     if (tab._h !== h) { tab.innerHTML = h; tab._h = h; }
+  }
+
+  // ---------- Datenbox (Hover) & Messwerte ----------
+  function fmtProp(p, v) {
+    if (p.t === 'bool') return v ? 'ja' : 'nein';
+    if (p.t === 'sel') { const o = p.o.find(o => String(o[0]) === String(v)); return o ? o[1] : String(v); }
+    if (p.t === 'range') return Math.round(v * 100) + ' %';
+    if (p.t === 'color') return `<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${esc(v)};vertical-align:-1px"></span> ${esc(v)}`;
+    if (p.t === 'text') return esc(v || '—');
+    return esc(typeof v === 'number' ? fmtSI(v, p.u || '', 4) : v);
+  }
+  function rowsHTML(rows) { return '<table>' + rows.map(([a, b, raw]) => `<tr><td>${esc(a)}</td><td>${raw ? b : esc(b)}</td></tr>`).join('') + '</table>'; }
+  function fullData(el) {
+    const C = el.constructor;
+    let h = '';
+    // Kennwerte
+    const props = (C.props || []).filter(p => p.t !== 'code' && p.k !== 'pts');
+    if (props.length) h += '<div class="sec">Kennwerte</div>' + rowsHTML(props.map(p => [p.l.replace(/\s*\(.*\)$/, ''), fmtProp(p, el.p[p.k]), true]));
+    if (el.kind === 'ink' || el.kind === 'text') return h;
+    // Betriebswerte
+    let info = [];
+    try { info = el.info(); } catch (e) { }
+    if (info.length) h += '<div class="sec">Betriebswerte (aktuell)</div>' + rowsHTML(info);
+    // Messwerte
+    const mv = el._mv && el._mv.res, mi = el._mi && el._mi.res, mp = el._mp && el._mp.res;
+    if (mv && !el.isGround && !C.ownMeas) {
+      const r = [];
+      const dyn = x => x.pp > 1e-6 * Math.max(1, Math.abs(x.avg)) * 10;
+      if (dyn(mv)) {
+        r.push(['U Mittelwert', fmtSI(mv.avg, 'V')], ['U Effektivwert', fmtSI(mv.rms, 'V')], ['U Wechselanteil (eff.)', fmtSI(mv.ac, 'V')],
+          ['U min / max', fmtSI(mv.min, 'V') + ' / ' + fmtSI(mv.max, 'V')], ['U Spitze-Spitze', fmtSI(mv.pp, 'V')]);
+        if (mv.f) r.push(['Frequenz', fmtSI(mv.f, 'Hz')], ['Periodendauer', fmtSI(1 / mv.f, 's')]);
+      } else r.push(['U (konstant)', fmtSI(mv.avg, 'V')]);
+      if (mi && !el.isWire) {
+        if (dyn(mi)) r.push(['I Mittelwert', fmtSI(mi.avg, 'A')], ['I Effektivwert', fmtSI(mi.rms, 'A')], ['I Spitze-Spitze', fmtSI(mi.pp, 'A')]);
+        else r.push(['I (konstant)', fmtSI(mi.avg, 'A')]);
+        if (mp && C.kind === 'two') r.push(['P Mittelwert', fmtSI(mp.avg, 'W')]);
+        if (mv && mi && C.kind === 'two' && Math.abs(mi.avg) > 1e-9 && !dyn(mv) && !dyn(mi) && !el.isSource) r.push(['R = U / I', fmtSI(Math.abs(mv.avg / mi.avg), 'Ω')]);
+      }
+      if (!mv.f && dyn(mv) && mv.T) r.push(['Messfenster', fmtSI(mv.T, 's')]);
+      h += '<div class="sec">Messwerte (gemittelt)</div>' + rowsHTML(r);
+    }
+    // Anschlüsse
+    const keys = el._keys || [], names = C.termNames;
+    if (keys.length && el.nodes && el.nodes.length) {
+      const big = keys.length > 6;
+      const rows = [];
+      keys.forEach((k, i) => {
+        if (big && (sim.ptCount && (sim.ptCount.get(k) || 0) < 2)) return;
+        const nm = names ? names[i] : (keys.length === 1 ? 'Anschluss' : 'Anschluss ' + (i + 1));
+        let v = 0; try { v = el.vn(i); } catch (e) { }
+        rows.push([nm, fmtSI(v, 'V')]);
+      });
+      if (rows.length) h += '<div class="sec">Potentiale gegen Masse</div>' + rowsHTML(rows);
+    }
+    return h;
+  }
+  let hoverT = 0;
+  function placeHover(sx, sy) {
+    const hb = $('#hoverBox');
+    if (hb.classList.contains('hidden')) return;
+    const st = $('#stage').getBoundingClientRect();
+    const w = hb.offsetWidth, h = hb.offsetHeight;
+    let x = sx + 18, y = sy + 18;
+    if (x + w > st.width - 8) x = sx - w - 14;
+    if (y + h > st.height - 8) y = Math.max(8, st.height - h - 8);
+    if (h > st.height - 16) y = 8;
+    hb.style.left = Math.max(8, x) + 'px'; hb.style.top = Math.max(8, y) + 'px';
+    hb._sx = sx; hb._sy = sy;
+  }
+  function refreshHover(force) {
+    const hb = $('#hoverBox');
+    const el = hoverEl;
+    if (!el || drag || !prefs.hover || (selection.size === 1 && selection.has(el) && !$('#info').classList.contains('hidden')) || !sim.els.includes(el)) { hb.classList.add('hidden'); return; }
+    const C = el.constructor;
+    const h = `<h4>${esc(C.title)}${el.p.name ? ' – ' + esc(el.p.name) : ''}${el.type === 'probe' ? ' CH' + el.p.ch : ''}</h4>` + fullData(el) +
+      `<div class="hint">${C.props && C.props.length ? 'Doppelklick = bearbeiten · ' : ''}Rechtsklick = Menü</div>`;
+    if (hb._h !== h) { hb.innerHTML = h; hb._h = h; }
+    const wasHidden = hb.classList.contains('hidden');
+    hb.classList.remove('hidden');
+    if (wasHidden || force) placeHover(hb._sx || 0, hb._sy || 0);
+  }
+  function trackStats() {
+    const t = sim.t;
+    for (const e of sim.els) {
+      if (e.noConn || e.isWire || e.isGround) continue;
+      if (!e._mv) { e._mv = new Meas(); e._mi = new Meas(); e._mp = new Meas(); }
+      let v = 0, i = 0;
+      try { v = e.getV(); i = e.getI(); } catch (er) { continue; }
+      e._mv.add(t, v); e._mi.add(t, i); e._mp.add(t, v * i);
+      if (e._mv.ready(measWindow(sim, e._mv))) { e._mv.finish(); e._mi.finish(); e._mp.finish(); }
+    }
   }
 
   // ---------- Dialoge ----------
@@ -982,12 +1082,17 @@
   const scv = $('#scope'), sctx = scv.getContext('2d');
   [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v === 1 ? 'jeder Schritt' : 'jeder ' + v + '.'; $('#scopeDiv').appendChild(o); });
   $('#scopeDiv').onchange = () => { scope.div = +$('#scopeDiv').value; scopeReset(); };
-  function addScope(el, q) {
-    if (scope.chs.find(c => c.el === el && c.q === q)) return openBottom('scope');
-    if (scope.chs.length >= 4) scope.chs.shift();
+  function addScope(el, q, ci, quiet) {
+    if (scope.chs.find(c => c.el === el && c.q === q)) { if (!quiet) openBottom('scope'); return; }
+    if (scope.chs.length >= 4) { const k = scope.chs.findIndex(c => !c.el.isProbe); scope.chs.splice(k >= 0 ? k : 0, 1); }
     const used = scope.chs.map(c => c.ci);
-    scope.chs.push({ el, q, ci: [0, 1, 2, 3].find(c => !used.includes(c)), buf: new Float32Array(SC_LEN) });
+    scope.chs.push({ el, q, ci: ci !== undefined ? ci : [0, 1, 2, 3].find(c => !used.includes(c)), buf: new Float32Array(SC_LEN) });
+    scope.chs.sort((a, b) => a.ci - b.ci);
     scopeReset(); openBottom('scope');
+  }
+  function syncProbes() {
+    for (const c of scope.chs) if (c.el.isProbe) c.ci = ((+c.el.p.ch || 1) - 1) & 3;
+    for (const e of sim.els) if (e.isProbe && !scope.chs.find(c => c.el === e)) addScope(e, 'v', ((+e.p.ch || 1) - 1) & 3, true);
   }
   function scopeReset() { scope.idx = 0; scope.count = 0; scope.cnt = 0; for (const c of scope.chs) c.buf.fill(0); renderScope(); }
   function cleanScope() { const n = scope.chs.length; scope.chs = scope.chs.filter(c => sim.els.includes(c.el)); if (n !== scope.chs.length) renderScope(); }
@@ -1037,7 +1142,18 @@
       sctx.stroke();
       const last = n ? c.buf[(scope.idx - 1 + SC_LEN) % SC_LEN] : 0;
       const u = c.q === 'v' ? 'V' : 'A';
-      leg += `<div class="ch" style="color:${D.scCols[c.ci]}" data-i="${scope.chs.indexOf(c)}" title="Antippen zum Entfernen">${esc((c.el.p.name || c.el.constructor.title).slice(0, 22))} ${c.q === 'v' ? 'U' : 'I'} = ${esc(fmtSI(last, u))} · ±${esc(fmtSI(rng, u))} ✕</div>`;
+      // Messwerte über den sichtbaren Bereich
+      let sum = 0, sq = 0, cross = [], armed = false;
+      const avg0 = n ? (mx + mn) / 2 : 0, hy = (mx - mn) * 0.1;
+      for (let k = 0; k < n; k++) {
+        const ii = (start + k) % SC_LEN, v = c.buf[ii]; sum += v; sq += v * v;
+        if (mx - mn > 1e-9) { if (v < avg0 - hy) armed = true; else if (armed && v > avg0 + hy) { armed = false; cross.push(scope.t[ii]); } }
+      }
+      const avg = n ? sum / n : 0, rms = n ? Math.sqrt(sq / n) : 0;
+      const f = cross.length >= 2 ? (cross.length - 1) / (cross[cross.length - 1] - cross[0]) : 0;
+      const name = c.el.isProbe ? 'CH' + c.el.p.ch : (c.el.p.name || c.el.constructor.title).slice(0, 20);
+      leg += `<div class="ch" style="color:${D.scCols[c.ci]}" data-i="${scope.chs.indexOf(c)}" title="${c.el.isProbe ? 'Tastkopf – zum Entfernen den Tastkopf löschen' : 'Antippen zum Entfernen'}">${esc(name)} ${c.q === 'v' ? 'U' : 'I'} = ${esc(fmtSI(last, u))} · ±${esc(fmtSI(rng, u))}/2Div` +
+        `<span class="m"> · Vss ${esc(fmtSI(mx - mn, u))} · Ø ${esc(fmtSI(avg, u))} · eff ${esc(fmtSI(rms, u))}${f ? ' · f ' + esc(fmtSI(f, 'Hz')) : ''}</span>${c.el.isProbe ? '' : ' ✕'}</div>`;
     }
     if (n > 1) {
       const span = (scope.t[(scope.idx - 1 + SC_LEN) % SC_LEN] - scope.t[start]) * (SC_LEN - 1) / (n - 1);
@@ -1047,7 +1163,7 @@
     const lg = $('#scopeLegend');
     if (lg._h !== leg) {
       lg.innerHTML = leg; lg._h = leg;
-      lg.querySelectorAll('.ch').forEach(d => d.onclick = () => { scope.chs.splice(+d.dataset.i, 1); renderScope(); });
+      lg.querySelectorAll('.ch').forEach(d => d.onclick = () => { const c = scope.chs[+d.dataset.i]; if (c && c.el.isProbe) return toast('Tastkopf löschen, um den Kanal zu entfernen'); scope.chs.splice(+d.dataset.i, 1); renderScope(); });
     }
   }
   $('#scopeClear').onclick = () => { scope.chs = []; renderScope(); };
@@ -1165,7 +1281,7 @@
     applyCircuit({ e: ex.e, s: ex.s });
     if (ex.scope) { for (const [idx, q] of ex.scope) if (sim.els[idx]) addScope(sim.els[idx], q); }
     else if (ex.console || sim.els.some(e => e.type === 'mcu')) openBottom('console');
-    else closeBottom();
+    else if (!scope.chs.length) closeBottom();
     setTimeout(fitView, 80);
     toggleRun(true);
     setURL(location.pathname + location.search);
@@ -1252,6 +1368,7 @@
 <div class="field check"><input type="checkbox" id="setVals" ${prefs.showVals ? 'checked' : ''}><label for="setVals">Bauteilwerte anzeigen</label></div>
 <div class="field check"><input type="checkbox" id="setDots" ${prefs.dots ? 'checked' : ''}><label for="setDots">Stromfluss animieren</label></div>
 <div class="field check"><input type="checkbox" id="setGrid" ${prefs.grid ? 'checked' : ''}><label for="setGrid">Raster anzeigen</label></div>
+<div class="field check"><input type="checkbox" id="setHover" ${prefs.hover ? 'checked' : ''}><label for="setHover">Datenbox beim Überfahren mit der Maus</label></div>
 <p class="ref">Tipp: Für MCU-, SPS- und VPS-Schaltungen Zeitschritt <code>1m</code> und Geschwindigkeit „Echtzeit“; für Analogschaltungen kleine Zeitschritte (z. B. <code>5u</code>).</p>
 <div class="btns" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="preRT">MCU/SPS/VPS: 1 ms, Echtzeit</button><button class="btn" id="preAn">Analog: 5 µs, langsam</button></div>`;
     openDlg({
@@ -1263,7 +1380,7 @@
           pushUndo();
           sim.dt = dt; sim.integ = $('#setInteg').value;
           circ.speed = speedFromSlider(+$('#setSp').value);
-          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked;
+          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked; prefs.hover = $('#setHover').checked;
           prefs.theme = $('#setTheme').value;
           store.set('schaltwerk.prefs', prefs);
           sim.needAnalyze = true; changed(); applyTheme();
@@ -1294,7 +1411,9 @@
 <li>Maus: Rahmen ziehen = Mehrfachauswahl, rechte/mittlere Taste = verschieben, Mausrad = Zoom, <kbd>Shift</kbd>+Rad über Poti = verstellen.</li>
 <li>Touch: ein Finger auf freier Fläche = verschieben, zwei Finger = zoomen. „Bedienen“ sperrt das Verschieben, damit nur Schalter bedient werden.</li></ul>
 <h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss. Die Geschwindigkeit der Punkte stellst du mit dem Regler ⋯ oben ein (ganz links = stehend, Mitte = normal, rechts = ×10).</li>
-<li>Bauteil auswählen → Infofeld zeigt U, I, P. „∿ U“ / „∿ I“ legt einen Kanal aufs Oszilloskop (bis zu 4).</li></ul>
+<li>Maus über ein Bauteil halten → Datenbox mit Kennwerten, aktuellen Werten, Messwerten (Mittelwert, Effektivwert, Spitze-Spitze, Frequenz) und Potentialen aller Anschlüsse. Auf dem Handy: Bauteil antippen.</li>
+<li>Messtechnik-Palette: Multimeter (V⎓, V~, A⎓, A~, Ω, Durchgang), Volt-/Amperemeter, Wattmeter (P, S, cos φ), Frequenzzähler und Oszi-Tastköpfe CH1–CH4 (erscheinen automatisch auf dem Oszilloskop).</li>
+<li>„∿ U“ / „∿ I“ im Infofeld legt ein beliebiges Bauteil aufs Oszilloskop (bis zu 4 Kanäle). Die Legende zeigt Vss, Mittelwert, Effektivwert und Frequenz.</li></ul>
 <h4>Teilen</h4><ul><li>„🔗 Teilen“ erzeugt einen Link, der die ganze Schaltung enthält. Zusätzlich: Datei speichern (.json), Text-Export, Falstad-Import.</li>
 <li>Deine Schaltung wird automatisch im Browser zwischengespeichert.</li></ul></div>`],
       mcu: ['Mikrocontroller-Referenz', `<div class="ref">${REF_MCU}</div>`],

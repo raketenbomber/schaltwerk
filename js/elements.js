@@ -1328,4 +1328,223 @@ Ink.prototype.noConn = true; Ink.title = 'Zeichnung (Stift)';
 Ink.props = [{ k: 'color', l: 'Farbe', t: 'color' }, { k: 'w', l: 'Strichstärke (px)' }];
 regEl('ink', Ink);
 
+/* ===================== Messtechnik ===================== */
+// Blockweise Statistik: Mittelwert, Effektivwert, Min/Max, Spitze-Spitze, Frequenz
+class Meas {
+  constructor() { this.res = null; this.armed = false; this.xs = []; this.reset(); }
+  reset() { this.n = 0; this.min = Infinity; this.max = -Infinity; this.sum = 0; this.sq = 0; this.t0 = null; this.t = 0; }
+  add(t, v) {
+    if (!isFinite(v)) return;
+    if (this.t0 === null) this.t0 = t;
+    this.n++; this.t = t; this.sum += v; this.sq += v * v;
+    if (v < this.min) this.min = v; if (v > this.max) this.max = v;
+    const r = this.res;
+    if (r && r.pp > 1e-6 * Math.max(1, Math.abs(r.avg))) {
+      const L = r.avg, hy = r.pp * 0.1;
+      if (v < L - hy) this.armed = true;
+      else if (this.armed && v >= L && this.lv !== undefined && this.lv < L) {
+        // Nulldurchgang linear interpoliert
+        this.armed = false;
+        this.xs.push(this.lt + (L - this.lv) / (v - this.lv) * (t - this.lt));
+        if (this.xs.length > 6) this.xs.shift();
+      }
+    }
+    this.lt = t; this.lv = v;
+  }
+  ready(win) { return this.t0 !== null && this.n >= 2 && this.t - this.t0 >= win; }
+  finish() {
+    const n = this.n || 1, avg = this.sum / n, ms = this.sq / n, pp = this.max - this.min;
+    const x = this.xs;
+    let f = 0;
+    if (x.length >= 2) {
+      const per = (x[x.length - 1] - x[0]) / (x.length - 1);
+      if (this.t - x[x.length - 1] < 3 * per && pp > 1e-6 * Math.max(1, Math.abs(avg))) f = 1 / per;
+      else if (this.t - x[x.length - 1] >= 3 * per) this.xs = [];
+    }
+    this.res = { min: this.min, max: this.max, avg, rms: Math.sqrt(ms), ac: Math.sqrt(Math.max(0, ms - avg * avg)), pp, f, T: this.t - this.t0 };
+    this.reset();
+    return this.res;
+  }
+}
+// Messfenster: ~0,3 s Echtzeit, mindestens 50 Schritte, bei Wechselgrößen mindestens 2 Perioden
+function measWindow(s, m) {
+  let w = Math.max(50 * s.dt, Math.min(1, (s.speedHint || 1) * 0.3));
+  // Wechselgröße ohne erkannte Frequenz: Fenster verdoppeln, bis mindestens zwei Perioden hineinpassen
+  if (m && m.res) {
+    const r = m.res, dyn = r.pp > 1e-3 * Math.max(1e-3, Math.abs(r.avg), r.rms);
+    if (dyn && !r.f) { if (m._gT !== r) { m._gT = r; m._g = Math.min((m._g || 1) * 2, 64); } w *= m._g; }
+    else m._g = 1;
+  }
+  if (m && m.res && m.res.f > 0) { const f = m.res.f; w = Math.max(w, 2 / f); if (w * f < 400) w = Math.ceil(w * f - 0.02) / f; w = Math.min(w, 2); } // ganze Perioden
+  return w;
+}
+
+const MM_MODES = [['vdc', 'V ⎓ Gleichspannung'], ['vac', 'V ~ Wechselspannung (eff.)'], ['adc', 'A ⎓ Gleichstrom'], ['aac', 'A ~ Wechselstrom (eff.)'], ['ohm', 'Ω Widerstand'], ['cont', '🔊 Durchgangsprüfung']];
+class Multimeter extends El {
+  static defaults() { return { mode: 'vdc', name: '' }; }
+  get vsCount() { return this.p.mode === 'adc' || this.p.mode === 'aac' ? 1 : 0; }
+  reset() { this.cur = 0; this.m = new Meas(); this.val = 0; this.unit = 'V'; }
+  isA() { return this.p.mode === 'adc' || this.p.mode === 'aac'; }
+  isR() { return this.p.mode === 'ohm' || this.p.mode === 'cont'; }
+  stamp(s) {
+    if (this.isA()) s.stampVSmat(this.nodes[0], this.nodes[1], this.vsBase);
+    else if (this.isR()) s.stampG(this.nodes[0], this.nodes[1], 1 / 10000);
+    else s.stampG(this.nodes[0], this.nodes[1], 1e-7); // 10 MΩ Innenwiderstand
+  }
+  stampRHS(s) { if (this.isR()) s.stampCur(this.nodes[1], this.nodes[0], 1 / 10000); } // 1 V über 10 kΩ (Norton)
+  update(s) {
+    const v = this.vd();
+    if (this.isA()) this.cur = -s.vsI(this.vsBase);
+    else if (this.isR()) this.cur = (1 - v) / 10000 * -1;
+    else this.cur = v * 1e-7;
+    const x = this.isA() ? this.cur : v;
+    this.m.add(s.t, x);
+    if (this.m.ready(measWindow(s, this.m))) this.m.finish();
+  }
+  reading() {
+    const r = this.m.res, mode = this.p.mode;
+    if (this.isR()) {
+      const v = this.vd();
+      if (v > 0.99999) return { txt: 'OL', unit: 'Ω', val: Infinity };
+      if (v < -0.001) return { txt: 'Fremdsp.!', unit: '', val: NaN };
+      const R = 10000 * Math.max(0, v) / (1 - v);
+      return { txt: fmtSI(R, 'Ω', 4), unit: 'Ω', val: R };
+    }
+    const unit = this.isA() ? 'A' : 'V';
+    const inst = this.isA() ? this.cur : this.vd();
+    let val = mode === 'vdc' || mode === 'adc' ? (r ? r.avg : inst) : (r ? r.ac : 0);
+    return { txt: fmtSI(val, unit, 4), unit, val };
+  }
+  getV() { return this.vd(); }
+  draw() {
+    const { x1, y1, x2, y2 } = this;
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    D.line(x1, y1, cx, cy, D.vc(this.vn(0)), 2.5);
+    D.line(cx, cy, x2, y2, D.vc(this.vn(1)), 2.5);
+    const rd = this.reading(), beep = this.p.mode === 'cont' && rd.val < 30;
+    if (beep) D.glow(cx, cy, 44, 'rgba(255,200,0,A)', 0.7);
+    D.rect(cx - 30, cy - 19, 60, 38, D.sel ? D.colSel : '#d99a00', 2, D.sel ? D.colBody : '#f2b705');
+    D.rect(cx - 25, cy - 14, 50, 17, null, 0, '#c9d8b6');
+    D.text(rd.txt, cx, cy - 5.5, { size: rd.txt.length > 8 ? 8.5 : 10, bold: true, mono: true, color: '#1b2a12' });
+    const ml = { vdc: 'V⎓', vac: 'V~', adc: 'A⎓', aac: 'A~', ohm: 'Ω', cont: '🔊' }[this.p.mode];
+    D.text(ml + (this.p.name ? ' ' + this.p.name : ''), cx, cy + 11, { size: 9.5, bold: true, color: '#2b2200' });
+    // Messspitzen-Kennzeichnung
+    const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1;
+    if (L > 70) {
+      D.circle(x1 + dx / L * 8, y1 + dy / L * 8, 3, null, 0, '#e53935');
+      D.circle(x2 - dx / L * 8, y2 - dy / L * 8, 3, null, 0, '#222');
+    }
+  }
+  info() {
+    const rd = this.reading(), r = this.m.res;
+    const out = [['Anzeige', rd.txt], ['Modus', MM_MODES.find(m => m[0] === this.p.mode)[1]]];
+    if (r && !this.isR()) { const u = this.isA() ? 'A' : 'V'; out.push(['Mittelwert', fmtSI(r.avg, u)], ['Effektivwert (AC)', fmtSI(r.ac, u)], ['Echt-Effektivwert', fmtSI(r.rms, u)], ['Spitze-Spitze', fmtSI(r.pp, u)]); if (r.f) out.push(['Frequenz', fmtSI(r.f, 'Hz')]); }
+    if (this.isR()) out.push(['Hinweis', 'nur im spannungsfreien Zustand messen']);
+    return out;
+  }
+}
+Multimeter.title = 'Multimeter'; Multimeter.ownMeas = true; Multimeter.termNames = ['+ (VΩA, rot)', 'COM (schwarz)'];
+Multimeter.props = [{ k: 'mode', l: 'Messbereich', t: 'sel', o: MM_MODES }, { k: 'name', l: 'Bezeichnung', t: 'text' }];
+regEl('multimeter', Multimeter);
+
+class Wattmeter extends El {
+  static get kind() { return 'fixed'; }
+  static defaults() { return { rot: 0, name: '' }; }
+  terms() { return [[-48, 0], [48, 0], [0, 48]]; } // I ein, I aus, N (U−)
+  reset() { this.cur = 0; this.mu = new Meas(); this.mi = new Meas(); this.mp = new Meas(); }
+  stamp(s) { s.stampVSmat(this.nodes[0], this.nodes[1], this.vsBase); s.stampG(this.nodes[1], this.nodes[2], 1e-7); }
+  update(s) {
+    this.cur = -s.vsI(this.vsBase);
+    const u = this.vn(1) - this.vn(2);
+    this.mu.add(s.t, u); this.mi.add(s.t, this.cur); this.mp.add(s.t, u * this.cur);
+    if (this.mp.ready(measWindow(s, this.mu))) { this.mu.finish(); this.mi.finish(); this.mp.finish(); }
+  }
+  termCurrent(k) { return k === 0 ? this.cur : k === 1 ? -this.cur : 0; }
+  vals() {
+    const u = this.mu.res, i = this.mi.res, p = this.mp.res;
+    if (!p) { const uu = this.vn(1) - this.vn(2); return { P: uu * this.cur, U: uu, I: this.cur, S: Math.abs(uu * this.cur), pf: 1 }; }
+    const S = u.rms * i.rms;
+    return { P: p.avg, U: u.rms, I: i.rms, S, pf: S > 1e-12 ? p.avg / S : 1, f: u.f };
+  }
+  body(ctx, T) {
+    this.lead(0, -30, 0); this.lead(1, 30, 0); this.lead(2, 0, 22);
+    D.rect(-30, -22, 60, 44, D.fg(), 2, D.colBody);
+    D.circle(0, 0, 14, D.fg(), 1.5);
+    const v = this.vals();
+    T('W', 0, -8, { bold: true, size: 11 });
+    T(fmtSI(v.P, 'W', 3), 0, 6, { size: 9.5, mono: true, bold: true });
+    T('I→', -40, -9, { size: 8.5, color: D.colMut }); T('N', 9, 34, { size: 8.5, color: D.colMut });
+    this.nameText(T, 0, -32);
+  }
+  draw() { this.drawFixed(); }
+  info() { const v = this.vals(); const r = [['Wirkleistung P', fmtSI(v.P, 'W')], ['Spannung U (eff.)', fmtSI(v.U, 'V')], ['Strom I (eff.)', fmtSI(v.I, 'A')], ['Scheinleistung S', fmtSI(v.S, 'VA')], ['Leistungsfaktor cos φ', v.pf.toFixed(3)]]; if (v.f) r.push(['Frequenz', fmtSI(v.f, 'Hz')]); return r; }
+  getV() { return this.vn(1) - this.vn(2); }
+}
+Wattmeter.prototype.vsCount = 1;
+Wattmeter.title = 'Wattmeter'; Wattmeter.ownMeas = true; Wattmeter.box = [-48, -30, 48, 48]; Wattmeter.termNames = ['I ein (Quelle)', 'I aus (Last)', 'N / U− (Bezug)'];
+Wattmeter.props = [{ k: 'name', l: 'Bezeichnung', t: 'text' }];
+regEl('wattmeter', Wattmeter);
+
+class FreqCounter extends El {
+  static get kind() { return 'one'; }
+  static defaults() { return { name: '' }; }
+  reset() { this.m = new Meas(); }
+  update(s) { this.m.add(s.t, this.vn(0)); if (this.m.ready(measWindow(s, this.m))) this.m.finish(); }
+  draw() {
+    const { x1, y1, x2, y2 } = this;
+    D.line(x1, y1, x2, y2, D.vc(this.vn(0)), 2.5);
+    const r = this.m.res;
+    D.rect(x2 - 34, y2 - 13, 68, 26, D.fg(), 2, '#0b0e12');
+    D.text(r && r.f ? fmtSI(r.f, 'Hz', 4) : '— Hz', x2, y2 - 2, { size: 10, bold: true, mono: true, color: '#7dff9a' });
+    D.text('f' + (this.p.name ? ' ' + this.p.name : ''), x2, y2 + 8, { size: 7.5, color: '#7f8b99' });
+  }
+  info() {
+    const r = this.m.res;
+    if (!r) return [['Frequenz', 'misst …']];
+    const duty = r.pp > 1e-6 ? null : null;
+    return [['Frequenz', r.f ? fmtSI(r.f, 'Hz') : '— (kein Wechselsignal)'], ['Periodendauer', r.f ? fmtSI(1 / r.f, 's') : '—'], ['Spitze-Spitze', fmtSI(r.pp, 'V')], ['Mittelwert', fmtSI(r.avg, 'V')], ['Effektivwert', fmtSI(r.rms, 'V')], ['Min / Max', fmtSI(r.min, 'V') + ' / ' + fmtSI(r.max, 'V')]];
+  }
+}
+FreqCounter.title = 'Frequenzzähler'; FreqCounter.ownMeas = true; FreqCounter.defDir = [0, -48]; FreqCounter.termNames = ['Messeingang'];
+FreqCounter.props = [{ k: 'name', l: 'Bezeichnung', t: 'text' }];
+regEl('freqcounter', FreqCounter);
+
+const PROBE_COLS = { dark: ['#ffd54f', '#4fc3ff', '#ff8a80', '#a5d6a7'], light: ['#d97706', '#0a6cd6', '#d32f2f', '#2e7d32'] };
+class Probe extends El {
+  static get kind() { return 'one'; }
+  static defaults() { return { ch: 1, q: 'v' }; }
+  col() { return (PROBE_COLS[D.theme] || PROBE_COLS.dark)[((this.p.ch || 1) - 1) & 3]; }
+  draw() {
+    const { x1, y1, x2, y2 } = this;
+    const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L;
+    const c = D.sel ? D.colSel : this.col();
+    D.line(x1, y1, x1 + ux * 10, y1 + uy * 10, D.vc(this.vn(0)), 2.5);
+    D.line(x1 + ux * 10, y1 + uy * 10, x2, y2, c, 4);
+    D.circle(x1, y1, 3, c, 2);
+    D.rect(x2 - 15, y2 - 9, 30, 18, c, 2, D.colBody);
+    D.text('CH' + this.p.ch, x2, y2 + 0.5, { size: 9.5, bold: true, color: c });
+  }
+  info() { return [['Kanal', 'CH' + this.p.ch], ['U gegen Masse', fmtSI(this.vn(0), 'V')]]; }
+}
+Probe.prototype.isProbe = true; Probe.title = 'Oszilloskop-Tastkopf'; Probe.defDir = [32, -32]; Probe.termNames = ['Tastspitze'];
+Probe.props = [{ k: 'ch', l: 'Kanal', t: 'sel', o: [[1, 'CH1'], [2, 'CH2'], [3, 'CH3'], [4, 'CH4']] }];
+regEl('probe', Probe);
+
+// Anschlussnamen für die Datenbox
+SrcDC.termNames = SrcAC.termNames = ['−', '+'];
+Diode.termNames = Zener.termNames = LED.termNames = ['Anode', 'Kathode'];
+Pot.termNames = ['A', 'B', 'Schleifer'];
+SPDT.termNames = ['COM', 'oben', 'unten'];
+NPN.termNames = PNP.termNames = ['B (Basis)', 'C (Kollektor)', 'E (Emitter)'];
+NMOS.termNames = PMOS.termNames = ['G (Gate)', 'D (Drain)', 'S (Source)'];
+OpAmp.termNames = ['− (invertierend)', '+ (nicht invert.)', 'Ausgang'];
+DFF.termNames = ['D', 'C (Takt)', 'Q', 'Q̄'];
+Seg7.termNames = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+Relay.termNames = ['A1', 'A2', '11 (COM)', '12 (Öffner)', '14 (Schließer)'];
+Contactor.termNames = ['A1', 'A2', '13', '14', '23', '24', '31', '32'];
+TimerRelay.termNames = ['A1', 'A2', '15 (COM)', '16 (Öffner)', '18 (Schließer)'];
+Coil.termNames = ['A1', 'A2'];
+for (const t of ['and', 'nand', 'or', 'nor', 'xor']) ELS[t].termNames = ['A', 'B', 'Y'];
+ELS.not.termNames = ['A', 'Y'];
+
 if (typeof module !== 'undefined') module.exports = { ELS, El, D };
