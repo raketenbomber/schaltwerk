@@ -1,0 +1,1158 @@
+'use strict';
+/* =====================================================================
+ * Schaltwerk – Editor, Darstellung, Bedienung
+ * ===================================================================== */
+(function () {
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } },
+  };
+
+  // ---------- Zustand ----------
+  const sim = new Sim();
+  El.sim = sim;
+  const circ = { speed: 0.001 };                // Schaltungs-Einstellungen (werden gespeichert)
+  const prefs = Object.assign({ showV: true, showVals: true, dots: true, sym: 'din', dotSpeed: 1, grid: true }, store.get('schaltwerk.prefs', {}));
+  const view = { s: 1.4, ox: 40, oy: 40 };
+  let running = true, tool = 'select', placeEntry = null, lock = false;
+  const selection = new Set();
+  let hoverEl = null, drag = null, ghost = null, dirty = true, clipboard = null;
+  const undoStack = [], redoStack = [];
+
+  const cv = $('#cv'), ctx = cv.getContext('2d');
+  let dpr = 1, W = 0, H = 0;
+
+  // ---------- Bauteilpalette ----------
+  const PALETTE = [
+    ['Grundlagen', [
+      ['wire', 'Draht'], ['ground', 'Masse'], ['dcsrc', 'Spannungs­quelle'], ['rail', '+5 V Schiene', { V: 5 }],
+      ['acsrc', 'Funktions­generator'], ['isrc', 'Stromquelle'], ['resistor', 'Widerstand'], ['pot', 'Poti'],
+      ['capacitor', 'Kondensator'], ['inductor', 'Spule'], ['switch', 'Schalter'], ['spdt', 'Wechsel­schalter'],
+      ['pushno', 'Taster'], ['lamp', 'Lampe'], ['motor', 'Motor', { R: 12, In: 1 }], ['voltmeter', 'Voltmeter'],
+      ['ammeter', 'Ampere­meter'], ['text', 'Text']]],
+    ['Halbleiter', [
+      ['diode', 'Diode'], ['zener', 'Z-Diode'], ['led', 'LED'], ['led', 'LED grün', { color: '#34c759' }],
+      ['npn', 'NPN'], ['pnp', 'PNP'], ['nmos', 'N-MOSFET'], ['pmos', 'P-MOSFET'], ['opamp', 'OPV']]],
+    ['Digitaltechnik', [
+      ['logicin', 'Logik-Eingang'], ['logicout', 'Logik-Ausgang'], ['clock', 'Taktgeber'], ['and', 'AND'], ['or', 'OR'],
+      ['not', 'NOT'], ['nand', 'NAND'], ['nor', 'NOR'], ['xor', 'XOR'], ['dff', 'D-Flipflop'], ['seg7', '7-Segment']]],
+    ['Mikrocontroller', [
+      ['mcu', 'Basic-MCU (Arduino-C)'], ['rail', '+5 V', { V: 5 }], ['led', 'LED'], ['resistor', '220 Ω', { R: 220 }],
+      ['pushno', 'Taster'], ['pot', 'Poti 10 kΩ'], ['relay', 'Relais 5 V', { Un: 5, Rc: 100 }]]],
+    ['SPS', [
+      ['plc', 'SPS (ST)'], ['rail', '+24 V', { V: 24 }], ['ground', '0 V / M'], ['pushno', 'Taster S'],
+      ['pushnc', 'Taster Öffner'], ['switch', 'Schalter'], ['lamp', 'Meldeleuchte 24 V', { Vn: 24, Pn: 2, color: '#34c759' }],
+      ['motor', 'Motor 24 V', { R: 24, In: 1 }], ['pot', 'Sollwert-Poti']]],
+    ['VPS / Schütztechnik', [
+      ['coil', 'Schützspule K'], ['contactno', 'Schließer'], ['contactnc', 'Öffner'],
+      ['coil', 'Zeitrelais anzugsv.', { mode: 'ton', T: 3 }], ['coil', 'Zeitrelais abfallv.', { mode: 'tof', T: 3 }],
+      ['pushno', 'Taster Schließer'], ['pushnc', 'Taster Öffner'], ['estop', 'Not-Aus'], ['switch', 'Schalter'],
+      ['lamp', 'Meldeleuchte H', { Vn: 24, Pn: 2, color: '#34c759' }], ['motor', 'Motor M', { R: 24, In: 1 }],
+      ['rail', '+24 V', { V: 24 }], ['ground', '0 V'], ['contactor', 'Schütz kompakt'], ['relay', 'Relais kompakt'],
+      ['timerrelay', 'Zeitrelais kompakt']]],
+  ];
+
+  function makeEl(type, x, y, x2, y2, p) {
+    const C = ELS[type];
+    if (C.kind === 'two' || C.kind === 'one') {
+      if (x2 === undefined || (x2 === x && y2 === y)) { const d = C.defDir || [64, 0]; x2 = x + d[0]; y2 = y + d[1]; }
+      return new C(x, y, x2, y2, p ? JSON.parse(JSON.stringify(p)) : {});
+    }
+    return new C(x, y, x, y, p ? JSON.parse(JSON.stringify(p)) : {});
+  }
+
+  function elBounds(e) {
+    const b = e.bbox().slice();
+    if (e.kind === 'two' || e.kind === 'one') { b[0] -= 14; b[1] -= 22; b[2] += 14; b[3] += 22; }
+    return b;
+  }
+
+  function drawIcon(c, entry) {
+    const [type, , p] = entry;
+    const r = c.getBoundingClientRect ? 1 : 1;
+    const w = 152, h = 76;
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    const e = makeEl(type, 0, 0, undefined, undefined, Object.assign({}, p, type === 'text' ? { text: 'Abc', size: 18 } : {}));
+    const b = elBounds(e);
+    const bw = b[2] - b[0], bh = b[3] - b[1];
+    const sc = Math.min(w / bw, h / bh, 2.2) * 0.85;
+    g.setTransform(sc, 0, 0, sc, w / 2 - (b[0] + bw / 2) * sc, h / 2 - (b[1] + bh / 2) * sc);
+    const save = [D.ctx, D.showV, D.showVals, D.sel, D.sym];
+    D.ctx = g; D.showV = false; D.showVals = false; D.sel = false; D.sym = prefs.sym;
+    try { e.draw(); } catch (err) { }
+    [D.ctx, D.showV, D.showVals, D.sel, D.sym] = save;
+  }
+
+  function buildPalette(filter = '') {
+    const list = $('#palList');
+    list.innerHTML = '';
+    const f = filter.trim().toLowerCase();
+    const open = store.get('schaltwerk.palOpen', null);
+    PALETTE.forEach(([cat, items], ci) => {
+      const its = items.filter(it => !f || (it[1] + ' ' + ELS[it[0]].title + ' ' + cat).toLowerCase().includes(f));
+      if (!its.length) return;
+      const det = document.createElement('details');
+      det.className = 'pcat';
+      det.open = f ? true : (open ? open.includes(ci) : ci < 1 || ci >= 3);
+      det.innerHTML = `<summary>${esc(cat)}</summary><div class="pitems"></div>`;
+      det.addEventListener('toggle', () => {
+        if (f) return;
+        const o = $$('.pcat').map((d, i) => d.open ? i : -1).filter(i => i >= 0);
+        store.set('schaltwerk.palOpen', o);
+      });
+      const box = det.querySelector('.pitems');
+      for (const it of its) {
+        const b = document.createElement('button');
+        b.className = 'pitem';
+        b.title = ELS[it[0]].title;
+        b.innerHTML = `<canvas></canvas><span>${esc(it[1])}</span>`;
+        b.addEventListener('click', () => choosePart(it, b));
+        box.appendChild(b);
+        drawIcon(b.querySelector('canvas'), it);
+      }
+      list.appendChild(det);
+    });
+  }
+
+  function choosePart(it, btn) {
+    $$('.pitem').forEach(x => x.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    if (it[0] === 'wire') { setTool('wire'); }
+    else { placeEntry = { type: it[0], p: it[2] || {}, label: it[1] }; setTool('place'); }
+    if (window.innerWidth <= 820) $('#palette').classList.remove('open');
+  }
+
+  function setTool(t) {
+    tool = t;
+    if (t !== 'place') { placeEntry = null; ghost = null; $$('.pitem').forEach(x => x.classList.remove('active')); }
+    if (t !== 'select') { lock = false; $('#tbLock').classList.remove('active'); }
+    $$('#toolbar [data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+    cv.style.cursor = t === 'select' ? 'default' : 'crosshair';
+    markDirty();
+  }
+
+  // ---------- Ansicht ----------
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    resizeScope();
+    markDirty();
+  }
+  const toWorld = (sx, sy) => [(sx - view.ox) / view.s, (sy - view.oy) / view.s];
+  const snap = v => Math.round(v / GRID) * GRID;
+  function zoomAt(sx, sy, f) {
+    const ns = Math.max(0.15, Math.min(6, view.s * f));
+    const [wx, wy] = toWorld(sx, sy);
+    view.s = ns; view.ox = sx - wx * ns; view.oy = sy - wy * ns;
+    markDirty();
+  }
+  function fitView() {
+    if (!sim.els.length) { view.s = 1.4; view.ox = 40; view.oy = 40; markDirty(); return; }
+    let b = [1e9, 1e9, -1e9, -1e9];
+    for (const e of sim.els) { const q = elBounds(e); b = [Math.min(b[0], q[0]), Math.min(b[1], q[1]), Math.max(b[2], q[2]), Math.max(b[3], q[3])]; }
+    const mob = W < 820;
+    const padT = 30, padB = mob ? 80 : 70, padL = 20, padR = (mob || $('#info').classList.contains('hidden')) ? 20 : 280;
+    const aw = Math.max(50, W - padL - padR), ah = Math.max(50, H - padT - padB);
+    const s = Math.max(0.2, Math.min(2.2, Math.min(aw / (b[2] - b[0]), ah / (b[3] - b[1]))));
+    view.s = s;
+    view.ox = padL + (aw - (b[2] - b[0]) * s) / 2 - b[0] * s;
+    view.oy = padT + (ah - (b[3] - b[1]) * s) / 2 - b[1] * s;
+    markDirty();
+  }
+  const markDirty = () => { dirty = true; };
+
+  // ---------- Zeichnen ----------
+  let vrange = 5;
+  function render() {
+    if (sim.needAnalyze) { try { sim.analyze(); } catch (e) { console.error(e); } }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0f141a'; ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(dpr * view.s, 0, 0, dpr * view.s, dpr * view.ox, dpr * view.oy);
+    // Raster
+    if (prefs.grid && view.s * GRID > 7) {
+      const [x0, y0] = toWorld(0, 0), [x1, y1] = toWorld(W, H);
+      ctx.fillStyle = '#243040';
+      const st = view.s * GRID > 14 ? GRID : GRID * 2;
+      const r = 1.1 / view.s;
+      for (let x = Math.floor(x0 / st) * st; x <= x1; x += st)
+        for (let y = Math.floor(y0 / st) * st; y <= y1; y += st) ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+    }
+    D.ctx = ctx; D.vr = vrange; D.showV = prefs.showV; D.showVals = prefs.showVals; D.sym = prefs.sym;
+    for (const e of sim.els) {
+      D.sel = selection.has(e);
+      try { e.draw(); } catch (err) { console.error(err); }
+    }
+    D.sel = false;
+    // Anschlusspunkte
+    if (sim.ptCount) {
+      for (const [k, n] of sim.ptCount) {
+        if (n === 2) continue;
+        const [x, y] = k.split(',').map(Number);
+        if (n === 1) { ctx.fillStyle = '#0f141a'; ctx.strokeStyle = '#e57373'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.stroke(); }
+        else { ctx.fillStyle = '#c3cbd6'; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, 7); ctx.fill(); }
+      }
+    }
+    // Stromfluss
+    if (prefs.dots && running) {
+      for (const e of sim.els) {
+        if (Math.abs(e.cur) < 1e-7) continue;
+        if (e.isWire || e.kind === 'two') D.dots(e.x1, e.y1, e.x2, e.y2, e.curPos);
+      }
+    }
+    // Endpunkt-Griffe der Auswahl
+    if (selection.size === 1 && !lock) {
+      const e = [...selection][0];
+      if (e.kind === 'two' || e.kind === 'one') {
+        ctx.fillStyle = '#4fc3ff';
+        for (const [x, y] of [[e.x1, e.y1], [e.x2, e.y2]]) { ctx.beginPath(); ctx.arc(x, y, 4.5 / Math.sqrt(view.s), 0, 7); ctx.fill(); }
+      }
+    }
+    // Platzier-Vorschau
+    if (drag && drag.k === 'place') {
+      const type = tool === 'wire' ? 'wire' : placeEntry.type;
+      const C = ELS[type];
+      ctx.globalAlpha = 0.65;
+      const g = (C.kind === 'two' || C.kind === 'one') ? makeEl(type, drag.x, drag.y, drag.cx, drag.cy, tool === 'wire' ? {} : placeEntry.p)
+        : makeEl(type, drag.cx, drag.cy, 0, 0, placeEntry.p);
+      D.sel = true; try { g.draw(); } catch (err) { } D.sel = false;
+      ctx.globalAlpha = 1;
+    } else if (ghost && tool === 'place') {
+      ctx.globalAlpha = 0.45; D.sel = true; try { ghost.draw(); } catch (e) { } D.sel = false; ctx.globalAlpha = 1;
+    }
+    if (drag && drag.k === 'box') {
+      ctx.strokeStyle = '#4fc3ff'; ctx.lineWidth = 1 / view.s; ctx.setLineDash([4 / view.s, 3 / view.s]);
+      ctx.fillStyle = 'rgba(79,195,255,0.08)';
+      const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1), w = Math.abs(drag.x1 - drag.x0), h = Math.abs(drag.y1 - drag.y0);
+      ctx.fillRect(x, y, w, h); ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+    }
+    if (!sim.els.length) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      D.text('Leere Schaltung – wähle links ein Bauteil oder öffne „Beispiele“', W / 2, H / 2 - 10, { size: 15, color: '#6f8093' });
+      D.text('Bauteile mit gedrückter Maus/Finger aufziehen · Enden auf gleichen Rasterpunkt = verbunden', W / 2, H / 2 + 14, { size: 12, color: '#56657a' });
+    }
+    updateStatus();
+  }
+
+  function updateStatus() {
+    const st = $('#status');
+    let h = '';
+    if (sim.err) h += `<div class="err">⚠ ${esc(sim.err)}</div>`;
+    else if (sim.warn) h += `<div class="warn">${esc(sim.warn)}</div>`;
+    if (tool === 'place' && placeEntry) h += `<div class="mode">Platzieren: ${esc(placeEntry.label)} – ${ELS[placeEntry.type].kind === 'fixed' || ELS[placeEntry.type].kind === 'text' ? 'antippen' : 'aufziehen oder antippen'} (Esc = Ende)</div>`;
+    if (tool === 'wire') h += `<div class="mode">Draht: vom Start- zum Endpunkt ziehen (Esc = Ende)</div>`;
+    if (lock) h += `<div class="mode">Bedienmodus – nur Schalter/Taster bedienen</div>`;
+    if (lagging) h += `<div class="warn">Simulation kommt nicht hinterher – Geschwindigkeit reduzieren</div>`;
+    if (st._h !== h) { st.innerHTML = h; st._h = h; }
+  }
+
+  // ---------- Treffer ----------
+  function hitTest(wx, wy) {
+    const tol = 9 / view.s;
+    let best = null, bd = 1e9;
+    for (let i = sim.els.length - 1; i >= 0; i--) {
+      const e = sim.els[i];
+      const d = e.hitDist(wx, wy);
+      const dd = (e.kind === 'fixed' || e.kind === 'text') ? (d === 0 ? tol * 0.8 : 1e9) : d;
+      if (dd <= tol && dd < bd) { bd = dd; best = e; }
+    }
+    return best;
+  }
+
+  // ---------- Undo ----------
+  function circSettings() { return { dt: sim.dt, speed: circ.speed, integ: sim.integ }; }
+  function snapshot() { return JSON.stringify(serialize(sim.els, circSettings())); }
+  function pushUndo(snap) {
+    undoStack.push(snap || snapshot());
+    if (undoStack.length > 150) undoStack.shift();
+    redoStack.length = 0;
+    changed();
+  }
+  let saveTimer = null;
+  function changed() {
+    sim.needAnalyze = true; markDirty();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => store.set('schaltwerk.autosave', serialize(sim.els, circSettings())), 600);
+  }
+  function restore(json) {
+    const { els } = deserialize(json);
+    const oldSel = [...selection].map(e => sim.els.indexOf(e));
+    sim.els = els; selection.clear();
+    sim.needAnalyze = true;
+    cleanScope();
+    changed(); showInfo();
+  }
+  function undo() { if (!undoStack.length) return toast('Nichts rückgängig zu machen'); redoStack.push(snapshot()); restore(undoStack.pop()); }
+  function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
+
+  // ---------- Bearbeitungsfunktionen ----------
+  function addEl(e) {
+    const C = e.constructor;
+    if (C.namePrefix && e.p.name !== undefined && ['coil', 'mcu', 'plc', 'relay', 'contactor', 'timerrelay', 'pushno', 'pushnc', 'estop', 'motor'].includes(e.type)) {
+      const pre = e.type === 'coil' && e.p.mode !== 'std' ? 'KT' : C.namePrefix;
+      let n = 0;
+      for (const o of sim.els) { const m = String(o.p.name || '').match(new RegExp('^' + pre + '(\\d+)$')); if (m) n = Math.max(n, +m[1]); }
+      e.p.name = pre + (n + 1);
+    }
+    if ((e.type === 'contactno' || e.type === 'contactnc')) {
+      const coils = sim.els.filter(o => o.isCoil);
+      if (coils.length) e.p.ref = coils[coils.length - 1].p.name;
+    }
+    sim.els.push(e);
+  }
+  function deleteSel() {
+    if (!selection.size || lock) return;
+    pushUndo();
+    sim.els = sim.els.filter(e => !selection.has(e));
+    selection.clear(); cleanScope(); changed(); showInfo();
+  }
+  function rotateSel() {
+    if (!selection.size || lock) return;
+    pushUndo();
+    for (const e of selection) e.rotate();
+    changed(); showInfo(true);
+  }
+  function flipSel() {
+    if (!selection.size || lock) return;
+    pushUndo();
+    for (const e of selection) e.flip();
+    changed();
+  }
+  function copySel(cut) {
+    if (!selection.size) return;
+    clipboard = JSON.stringify(serialize([...selection], {}));
+    if (cut) deleteSel(); else toast(selection.size + ' Bauteil(e) kopiert');
+  }
+  function paste() {
+    if (!clipboard || lock) return;
+    pushUndo();
+    const { els } = deserialize(clipboard);
+    selection.clear();
+    for (const e of els) { e.move(32, 32); addEl(e); selection.add(e); }
+    clipboard = JSON.stringify(serialize(els, {}));
+    changed(); showInfo();
+  }
+  function selectAll() { selection.clear(); sim.els.forEach(e => selection.add(e)); markDirty(); showInfo(); }
+
+  // ---------- Zeiger / Touch ----------
+  const ptrs = new Map();
+  let gesture = null, lpTimer = null;
+  const evPos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('pointerdown', e => {
+    closeMenu();
+    try { cv.setPointerCapture(e.pointerId); } catch (er) { }
+    const [sx, sy] = evPos(e);
+    ptrs.set(e.pointerId, { sx, sy });
+    if (ptrs.size === 2) {
+      if (drag && drag.k === 'el' && drag.el.constructor.momentary) drag.el.release();
+      if (drag && drag.snap && drag.moved) pushUndo(drag.snap);
+      clearTimeout(lpTimer); drag = null;
+      const [a, b] = [...ptrs.values()];
+      gesture = { d: Math.hypot(a.sx - b.sx, a.sy - b.sy) || 1, cx: (a.sx + b.sx) / 2, cy: (a.sy + b.sy) / 2, s: view.s, ox: view.ox, oy: view.oy };
+      return;
+    }
+    if (ptrs.size > 2) return;
+    const [wx, wy] = toWorld(sx, sy);
+    const touch = e.pointerType !== 'mouse';
+    if (e.button === 1 || e.button === 2) { drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, touch }; return; }
+    if ((tool === 'place' || tool === 'wire') && !lock) {
+      const x = snap(wx), y = snap(wy);
+      drag = { k: 'place', x, y, cx: x, cy: y, sx, sy, moved: false, touch };
+      markDirty(); return;
+    }
+    // Endpunkt des ausgewählten Zweipols ziehen
+    if (!lock && selection.size === 1) {
+      const el = [...selection][0];
+      if (el.kind === 'two' || el.kind === 'one') {
+        const tol = (touch ? 16 : 9) / view.s;
+        let end = 0;
+        if (Math.hypot(wx - el.x1, wy - el.y1) < tol) end = 1; else if (Math.hypot(wx - el.x2, wy - el.y2) < tol) end = 2;
+        if (end) { drag = { k: 'end', el, end, sx, sy, moved: false, touch, snap: snapshot() }; return; }
+      }
+    }
+    const hit = hitTest(wx, wy);
+    if (hit) {
+      if (hit.constructor.momentary) { hit.press(); hit._pt = performance.now(); markDirty(); }
+      if (!selection.has(hit) || selection.size > 1 && !e.shiftKey) { if (!e.shiftKey) selection.clear(); selection.add(hit); }
+      else if (e.shiftKey) selection.delete(hit);
+      drag = { k: 'el', el: hit, sx, sy, wx, wy, moved: false, lx: 0, ly: 0, touch };
+      if (touch) {
+        clearTimeout(lpTimer);
+        lpTimer = setTimeout(() => {
+          if (drag && drag.k === 'el' && !drag.moved && drag.el === hit) {
+            if (hit.constructor.momentary) hit.release();
+            drag = null; openEditor(hit);
+          }
+        }, 600);
+      }
+      showInfo(true);
+    } else {
+      if (touch || lock) drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, tap: true, touch };
+      else { if (!e.shiftKey) selection.clear(); drag = { k: 'box', x0: wx, y0: wy, x1: wx, y1: wy, sx, sy }; }
+      showInfo(true);
+    }
+    markDirty();
+  });
+
+  cv.addEventListener('pointermove', e => {
+    const [sx, sy] = evPos(e);
+    if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, { sx, sy });
+    if (gesture && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()];
+      const d = Math.hypot(a.sx - b.sx, a.sy - b.sy) || 1, cx = (a.sx + b.sx) / 2, cy = (a.sy + b.sy) / 2;
+      const g = gesture;
+      const ns = Math.max(0.15, Math.min(6, g.s * d / g.d));
+      const wx = (g.cx - g.ox) / g.s, wy = (g.cy - g.oy) / g.s;
+      view.s = ns; view.ox = cx - wx * ns; view.oy = cy - wy * ns;
+      markDirty(); return;
+    }
+    const [wx, wy] = toWorld(sx, sy);
+    if (!drag) {
+      if (e.pointerType === 'mouse') {
+        if (tool === 'place' && placeEntry) {
+          const C = ELS[placeEntry.type];
+          if (C.kind === 'fixed' || C.kind === 'text') { const x = snap(wx), y = snap(wy); if (!ghost || ghost.x1 !== x || ghost.y1 !== y) { ghost = makeEl(placeEntry.type, x, y, 0, 0, placeEntry.p); markDirty(); } }
+        }
+        const h = hitTest(wx, wy);
+        if (h !== hoverEl) { hoverEl = h; if (!selection.size) showInfo(true); cv.style.cursor = tool !== 'select' ? 'crosshair' : h ? (h.interactive || h.constructor.momentary ? 'pointer' : 'move') : 'default'; }
+      }
+      return;
+    }
+    const far = Math.hypot(sx - drag.sx, sy - drag.sy) > (drag.touch ? 9 : 4);
+    switch (drag.k) {
+      case 'pan':
+        if (far) drag.tap = false;
+        view.ox = drag.ox + sx - drag.sx; view.oy = drag.oy + sy - drag.sy; markDirty(); break;
+      case 'place':
+        drag.cx = snap(wx); drag.cy = snap(wy); if (far) drag.moved = true; markDirty(); break;
+      case 'end': {
+        if (!far && !drag.moved) break;
+        drag.moved = true;
+        const X = snap(wx), Y = snap(wy), el = drag.el;
+        if (drag.end === 1) { el.x1 = X; el.y1 = Y; } else { el.x2 = X; el.y2 = Y; }
+        sim.needAnalyze = true; markDirty(); break;
+      }
+      case 'el': {
+        if (!drag.moved && !far) break;
+        if (!drag.moved) {
+          drag.moved = true; clearTimeout(lpTimer);
+          if (drag.el.constructor.momentary) drag.el.release();
+          if (lock) { drag = { k: 'pan', sx, sy, ox: view.ox, oy: view.oy, touch: drag.touch }; break; }
+          drag.snap = snapshot();
+          if (!selection.has(drag.el)) { selection.clear(); selection.add(drag.el); }
+        }
+        const dx = snap(wx - drag.wx), dy = snap(wy - drag.wy), ddx = dx - drag.lx, ddy = dy - drag.ly;
+        if (ddx || ddy) { for (const el of selection) el.move(ddx, ddy); drag.lx = dx; drag.ly = dy; sim.needAnalyze = true; markDirty(); }
+        break;
+      }
+      case 'box': drag.x1 = wx; drag.y1 = wy; markDirty(); break;
+    }
+  });
+
+  function endPointer(e) {
+    ptrs.delete(e.pointerId);
+    if (gesture) { if (ptrs.size < 2) gesture = null; drag = null; return; }
+    clearTimeout(lpTimer);
+    if (!drag) return;
+    const d = drag; drag = null;
+    switch (d.k) {
+      case 'place': {
+        const type = tool === 'wire' ? 'wire' : placeEntry && placeEntry.type;
+        if (!type) break;
+        const C = ELS[type];
+        if (type === 'wire' && d.x === d.cx && d.y === d.cy) break;
+        pushUndo();
+        let el;
+        if (C.kind === 'fixed' || C.kind === 'text') el = makeEl(type, d.cx, d.cy, 0, 0, placeEntry.p);
+        else el = makeEl(type, d.x, d.y, d.cx, d.cy, tool === 'wire' ? {} : placeEntry.p);
+        addEl(el);
+        selection.clear(); selection.add(el);
+        if (tool !== 'wire' && !e.shiftKey) setTool('select');
+        changed(); showInfo(true);
+        if (type === 'text') openEditor(el);
+        break;
+      }
+      case 'end': if (d.moved) pushUndo(d.snap); break;
+      case 'el':
+        if (!d.moved) {
+          if (d.el.constructor.momentary) {
+            // kurze Tipper mindestens 200 ms gedrückt halten, damit die Simulation sie sicher sieht
+            const el = d.el, held = performance.now() - (el._pt || 0);
+            if (held >= 200) el.release(); else setTimeout(() => { el.release(); markDirty(); }, 200 - held);
+          }
+          else if (d.el.click) { d.el.click(); sim.matrixDirty = true; changed(); }
+        } else if (d.lx || d.ly) pushUndo(d.snap);
+        break;
+      case 'box': {
+        const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
+        if (x1 - x0 > 2 || y1 - y0 > 2) for (const el of sim.els) { const b = el.bbox(); if (b[2] >= x0 && b[0] <= x1 && b[3] >= y0 && b[1] <= y1) selection.add(el); }
+        showInfo(true);
+        break;
+      }
+      case 'pan': if (d.tap) { selection.clear(); showInfo(true); } break;
+    }
+    markDirty();
+  }
+  cv.addEventListener('pointerup', endPointer);
+  cv.addEventListener('pointercancel', endPointer);
+  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !drag) { ghost = null; hoverEl = null; markDirty(); } });
+  cv.addEventListener('dblclick', e => {
+    const [sx, sy] = evPos(e), [wx, wy] = toWorld(sx, sy);
+    const h = hitTest(wx, wy);
+    if (h) openEditor(h);
+  });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [sx, sy] = evPos(e);
+    if (e.shiftKey) {
+      const h = hitTest(...toWorld(sx, sy));
+      if (h && h.setPos) { h.setPos(h.p.pos + (e.deltaY < 0 ? 0.02 : -0.02)); markDirty(); showInfo(true); return; }
+    }
+    zoomAt(sx, sy, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+  }, { passive: false });
+
+  // ---------- Tastatur ----------
+  window.addEventListener('keydown', e => {
+    const tg = e.target;
+    if (tg && (tg.tagName === 'INPUT' || tg.tagName === 'TEXTAREA' || tg.tagName === 'SELECT')) return;
+    if (!$('#dlgWrap').classList.contains('hidden')) { if (e.key === 'Escape') closeDlg(); return; }
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    else if (mod && k === 'y') { e.preventDefault(); redo(); }
+    else if (mod && k === 'c') { copySel(false); }
+    else if (mod && k === 'x') { copySel(true); }
+    else if (mod && k === 'v') { paste(); }
+    else if (mod && k === 'd') { e.preventDefault(); copySel(false); paste(); }
+    else if (mod && k === 'a') { e.preventDefault(); selectAll(); }
+    else if (mod && k === 's') { e.preventDefault(); saveFile(); }
+    else if (k === 'delete' || k === 'backspace') { e.preventDefault(); deleteSel(); }
+    else if (k === 'r' && !mod) rotateSel();
+    else if (k === 'f' && !mod) flipSel();
+    else if (k === 'w' && !mod) setTool('wire');
+    else if (k === 'escape') { setTool('select'); selection.clear(); showInfo(true); closeMenu(); }
+    else if (k === ' ') { e.preventDefault(); toggleRun(); }
+    else if (k === 'e' && selection.size === 1) openEditor([...selection][0]);
+  });
+
+  // ---------- Simulation ----------
+  let lastTs = 0, stepAcc = 0, lagging = false, infoT = 0, scopeDirty = false;
+  function frame(ts) {
+    const dtR = Math.min(0.1, lastTs ? (ts - lastTs) / 1000 : 0);
+    lastTs = ts;
+    if (running) {
+      if (sim.needAnalyze) { try { sim.analyze(); } catch (e) { console.error(e); } }
+      if (!sim.err) {
+        stepAcc += circ.speed * dtR / sim.dt;
+        let n = Math.floor(stepAcc); stepAcc -= n;
+        if (n > 500000) n = 500000;
+        const t0 = performance.now();
+        let done = 0;
+        for (; done < n; done++) {
+          if (!sim.step()) break;
+          scopeTick();
+          if ((done & 31) === 31 && performance.now() - t0 > 24) { done++; break; }
+        }
+        lagging = done < n && !sim.err && n - done > 50;
+        if (done < n) stepAcc = 0;
+        if (done) {
+          sim.computeWireCurrents();
+          let mx = 0;
+          for (let i = 0; i < sim.nNodes - 1; i++) { const v = Math.abs(sim.x[i]); if (v > mx && isFinite(v)) mx = v; }
+          mx = Math.max(1, mx);
+          vrange = mx > vrange ? mx : vrange + (mx - vrange) * 0.05;
+          scopeDirty = true;
+        }
+        const k = 22 * prefs.dotSpeed * dtR;
+        for (const e of sim.els) {
+          const a = Math.abs(e.cur);
+          e.curPos += a < 1e-7 ? 0 : Math.sign(e.cur) * Math.min(160, Math.log10(1 + a / 1e-6) * 12) * k;
+          if (e.animate) e.animate(dtR);
+        }
+        dirty = true;
+      } else if (!dirty) { /* Fehler: nur bei Änderung zeichnen */ }
+    }
+    if (dirty) { dirty = false; render(); }
+    if (scopeDirty && !$('#bottom').classList.contains('hidden')) { scopeDirty = false; renderScope(); }
+    if (ts - infoT > 200) { infoT = ts; refreshInfo(); $('#simtime').textContent = 't = ' + fmtSI(sim.t, 's'); }
+    requestAnimationFrame(frame);
+  }
+
+  function toggleRun(v) {
+    running = v === undefined ? !running : v;
+    $('#btnRun').textContent = running ? '⏸' : '▶';
+    $('#btnRun').classList.toggle('paused', !running);
+    lastTs = 0; markDirty();
+  }
+  function resetSim() { sim.reset(); clearConsole(); scopeReset(); vrange = 5; markDirty(); toast('Simulation zurückgesetzt'); }
+
+  const speedFromSlider = v => Math.pow(10, -6 + 6.5 * v / 100);
+  const sliderFromSpeed = s => Math.round((Math.log10(s) + 6) / 6.5 * 100);
+  function speedLabel() { return fmtSI(circ.speed, 's') + ' Simulationszeit pro Sekunde' + (Math.abs(circ.speed - 1) < 0.05 ? ' (Echtzeit)' : ''); }
+
+  // ---------- Infofeld ----------
+  let infoEl = null;
+  function showInfo(force) {
+    const el = selection.size === 1 ? [...selection][0] : (!selection.size ? hoverEl : null);
+    const box = $('#info');
+    if (selection.size > 1) {
+      box.classList.remove('hidden');
+      box.innerHTML = `<h4>${selection.size} Bauteile ausgewählt</h4><div class="btns"><button data-a="rot">⟳ Drehen</button><button data-a="copy">Kopieren</button><button data-a="dup">Duplizieren</button><button data-a="del">🗑 Löschen</button></div>`;
+      infoEl = null; bindInfo(null); return;
+    }
+    if (!el) { box.classList.add('hidden'); infoEl = null; return; }
+    if (el === infoEl && !force) return;
+    infoEl = el;
+    box.classList.remove('hidden');
+    const C = el.constructor, sel = selection.has(el);
+    let h = `<h4>${esc(C.title)}${el.p.name ? ' – ' + esc(el.p.name) : ''}</h4><table id="infoTab"></table>`;
+    if (C.adjust && sel) h += `<input id="infoRange" type="range" min="0" max="1" step="0.005" value="${el.p[C.adjust]}">`;
+    if (sel) {
+      h += '<div class="btns">';
+      if (el.type === 'mcu' || el.type === 'plc') h += '<button data-a="code">✎ Programm</button>';
+      if (C.props && C.props.length) h += '<button data-a="edit">⚙ Eigenschaften</button>';
+      if (el.type === 'plc') h += `<button data-a="run">${el.p.run ? '■ STOP' : '▶ RUN'}</button>`;
+      if (el.click && !C.momentary) h += '<button data-a="click">⇄ Umschalten</button>';
+      if (el.kind !== 'text') h += '<button data-a="rot">⟳ Drehen</button>';
+      if (el.kind === 'fixed') h += '<button data-a="flip">⇅ Spiegeln</button>';
+      if (el.kind !== 'text' && !el.isGround && !el.isWire && el.type !== 'mcu' && el.type !== 'plc') h += '<button data-a="sv">∿ U</button><button data-a="si">∿ I</button>';
+      h += '<button data-a="del">🗑</button></div>';
+    }
+    box.innerHTML = h;
+    bindInfo(el);
+    refreshInfo();
+  }
+  function bindInfo(el) {
+    const box = $('#info');
+    box.querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+      const a = b.dataset.a;
+      if (a === 'rot') rotateSel();
+      else if (a === 'flip') flipSel();
+      else if (a === 'del') deleteSel();
+      else if (a === 'copy') copySel(false);
+      else if (a === 'dup') { copySel(false); paste(); }
+      else if (a === 'edit') openProps(el);
+      else if (a === 'code') openCode(el);
+      else if (a === 'run') { pushUndo(); el.p.run = !el.p.run; changed(); showInfo(true); }
+      else if (a === 'click') { el.click(); sim.matrixDirty = true; changed(); }
+      else if (a === 'sv' || a === 'si') addScope(el, a === 'sv' ? 'v' : 'i');
+    });
+    const r = $('#infoRange');
+    if (r && el) {
+      let snapTaken = false;
+      r.oninput = () => { if (!snapTaken) { pushUndo(); snapTaken = true; } el.setPos ? el.setPos(+r.value) : (el.p[el.constructor.adjust] = +r.value); sim.matrixDirty = true; markDirty(); refreshInfo(); };
+    }
+  }
+  function refreshInfo() {
+    const tab = $('#infoTab');
+    if (!tab || !infoEl) return;
+    let rows = [];
+    try { rows = infoEl.info(); } catch (e) { }
+    const h = rows.map(([a, b]) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('');
+    if (tab._h !== h) { tab.innerHTML = h; tab._h = h; }
+  }
+
+  // ---------- Dialoge ----------
+  function openDlg({ title, body, buttons = [], wide = false, onOpen }) {
+    const d = $('#dlg');
+    d.className = 'dlg' + (wide ? ' wide' : '');
+    d.innerHTML = `<header><h3>${esc(title)}</h3><button class="ibtn" data-x>✕</button></header><div class="body">${body}</div>` +
+      (buttons.length ? `<footer>${buttons.map((b, i) => `<button class="btn ${b.pri ? 'pri' : ''}" data-b="${i}">${esc(b.label)}</button>`).join('')}</footer>` : '');
+    $('#dlgWrap').classList.remove('hidden');
+    d.querySelector('[data-x]').onclick = closeDlg;
+    d.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { const r = buttons[+b.dataset.b].fn; if (!r || r() !== false) closeDlg(); });
+    if (onOpen) onOpen(d);
+  }
+  function closeDlg() { $('#dlgWrap').classList.add('hidden'); $('#dlg').innerHTML = ''; }
+  $('#dlgWrap').addEventListener('pointerdown', e => { if (e.target.id === 'dlgWrap') closeDlg(); });
+
+  function toast(msg, ms = 2200) {
+    const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+    clearTimeout(t._tm); t._tm = setTimeout(() => t.classList.add('hidden'), ms);
+  }
+
+  function openEditor(el) {
+    if (el.type === 'mcu' || el.type === 'plc') openCode(el);
+    else if (el.constructor.props && el.constructor.props.length) openProps(el);
+  }
+
+  function fmtVal(v) {
+    if (typeof v !== 'number') return v;
+    const s = fmtSI(v, '', 4).trim();
+    return s;
+  }
+
+  function openProps(el) {
+    const C = el.constructor;
+    const props = (C.props || []).filter(p => p.t !== 'code');
+    let body = '';
+    props.forEach((p, i) => {
+      const v = el.p[p.k];
+      const id = 'pf' + i;
+      if (p.t === 'bool') body += `<div class="field check"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}><label for="${id}">${esc(p.l)}</label></div>`;
+      else if (p.t === 'sel') body += `<div class="field"><label for="${id}">${esc(p.l)}</label><select id="${id}">${p.o.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></div>`;
+      else if (p.t === 'range') body += `<div class="field"><label for="${id}">${esc(p.l)}: <b id="${id}v">${Math.round(v * 100)} %</b></label><input type="range" id="${id}" min="0" max="1" step="0.005" value="${v}"></div>`;
+      else if (p.t === 'color') body += `<div class="field"><label for="${id}">${esc(p.l)}</label><input type="color" id="${id}" value="${esc(v)}"></div>`;
+      else if (p.t === 'text') body += `<div class="field"><label for="${id}">${esc(p.l)}</label><input type="text" id="${id}" value="${esc(v)}"></div>`;
+      else body += `<div class="field"><label for="${id}">${esc(p.l)}</label><div class="row"><input type="text" id="${id}" inputmode="decimal" value="${esc(fmtVal(v))}"><span class="unit">${esc(p.u || '')}</span></div></div>`;
+    });
+    if (!props.length) body = '<p>Keine Eigenschaften.</p>';
+    body += `<p class="ref" style="margin-top:4px">Zahlen mit SI-Vorsätzen: <code>4.7k</code>, <code>4k7</code>, <code>100n</code>, <code>2.2u</code>, <code>1M</code>, <code>10m</code></p>`;
+    const apply = () => {
+      const snap = snapshot();
+      const np = {};
+      for (let i = 0; i < props.length; i++) {
+        const p = props[i], inp = document.getElementById('pf' + i);
+        if (p.t === 'bool') np[p.k] = inp.checked;
+        else if (p.t === 'sel') { const o = p.o.find(o => String(o[0]) === inp.value); np[p.k] = o ? o[0] : inp.value; }
+        else if (p.t === 'range') np[p.k] = +inp.value;
+        else if (p.t === 'text' || p.t === 'color') np[p.k] = inp.value;
+        else { const v = parseSI(inp.value); if (!isFinite(v)) { toast(`Ungültiger Wert bei „${p.l}“`); inp.focus(); return false; } np[p.k] = v; }
+      }
+      if (el.type === 'pot') np.pos = Math.max(0, Math.min(1, np.pos));
+      Object.assign(el.p, np);
+      if (el.isCoil || el.type === 'capacitor' || el.type === 'inductor') el.reset();
+      pushUndo(snap);
+      sim.matrixDirty = true; changed(); showInfo(true);
+    };
+    openDlg({
+      title: C.title + ' – Eigenschaften', body,
+      buttons: [{ label: 'Abbrechen' }, { label: 'Übernehmen', pri: true, fn: apply }],
+      onOpen: d => {
+        props.forEach((p, i) => { if (p.t === 'range') { const r = document.getElementById('pf' + i); r.oninput = () => { document.getElementById('pf' + i + 'v').textContent = Math.round(r.value * 100) + ' %'; }; } });
+        d.querySelectorAll('input[type=text]').forEach(inp => inp.addEventListener('keydown', e => { if (e.key === 'Enter') { if (apply() !== false) closeDlg(); } }));
+        const f = d.querySelector('input,select'); if (f && window.innerWidth > 820) f.focus();
+      },
+    });
+  }
+
+  const REF_MCU = `
+<details open><summary>Pins</summary>Digital <code>2…13</code>, analog <code>A0</code>, <code>A1</code> (auch digital nutzbar), <code>LED_BUILTIN</code> = 13. Ausgänge: 5 V über 25 Ω, <code>INPUT_PULLUP</code> = 30 kΩ. Der GND-Pin ist der Bezug, der 5V-Pin liefert 5 V.</details>
+<details><summary>Funktionen</summary><code>pinMode(pin, OUTPUT|INPUT|INPUT_PULLUP)</code>, <code>digitalWrite(pin, HIGH|LOW)</code>, <code>digitalRead(pin)</code>, <code>analogRead(A0)</code> → 0…1023, <code>analogWrite(pin, 0…255)</code> (PWM als Mittelwert), <code>delay(ms)</code>, <code>delayMicroseconds(us)</code>, <code>millis()</code>, <code>micros()</code>, <code>Serial.begin/print/println</code>, <code>map</code>, <code>constrain</code>, <code>random</code>, <code>abs/min/max/pow/sqrt</code>, <code>bitRead/bitWrite</code>.</details>
+<details><summary>Sprache</summary>Arduino-C wird nach JavaScript übersetzt: Typen (<code>int</code>, <code>float</code>, <code>bool</code>, <code>unsigned long</code>, <code>byte</code> …), Arrays <code>int a[] = {1,2};</code>, <code>#define</code>, <code>const</code>, eigene Funktionen, <code>if/for/while/switch</code>. Nicht unterstützt: Zeiger, <code>struct</code>/Klassen, Bibliotheken (<code>#include</code> wird ignoriert). Hinweis: <code>5/2</code> ergibt 2.5 (JavaScript-Arithmetik) – ggf. <code>floor()</code> nutzen.</details>
+<details><summary>Zeit</summary>Die MCU läuft in Simulationszeit. Für Echtzeit Zeitschritt z. B. 1 ms und Geschwindigkeit „Echtzeit“ wählen (Simulation → Einstellungen).</details>`;
+  const REF_ST = `
+<details open><summary>E/A-Adressen</summary>Eingänge <code>%I0.0…%I0.7</code> (24 V, > 15 V = TRUE), Ausgänge <code>%Q0.0…%Q0.7</code> (plusschaltend aus L+), Analog <code>%IW0</code>, <code>%IW1</code> (0…10 V → 0…27648), Merker <code>%M0.0…</code>, <code>%MW0…</code>. Kurzform <code>I0.0</code>/<code>Q0.0</code> geht auch. Die SPS braucht 24 V zwischen L+ und M.</details>
+<details><summary>Deklaration</summary><code>VAR  Name AT %I0.0 : BOOL;  Zaehler : INT := 0;  T1 : TON;  END_VAR</code> · Typen: BOOL, INT, DINT, WORD, REAL, TIME, STRING</details>
+<details><summary>Anweisungen</summary><code>:=</code>, <code>IF … THEN … ELSIF … ELSE … END_IF;</code>, <code>CASE x OF 1: …; 2,3: …; 4..9: …; ELSE … END_CASE;</code>, <code>FOR i := 1 TO 10 BY 1 DO … END_FOR;</code>, <code>WHILE … DO … END_WHILE;</code>, <code>REPEAT … UNTIL … END_REPEAT;</code>, Kommentare <code>(* … *)</code> und <code>//</code>.</details>
+<details><summary>Operatoren &amp; Funktionen</summary><code>NOT AND OR XOR &amp; = &lt;&gt; &lt; &gt; &lt;= &gt;= + - * / MOD **</code> · <code>ABS SQRT MIN MAX LIMIT SEL TRUNC ROUND SIN COS EXP LN</code>, Konvertierungen <code>INT_TO_REAL</code> usw. Zeiten: <code>T#2s</code>, <code>T#1m30s</code>, <code>T#500ms</code>.</details>
+<details><summary>Bausteine</summary><code>TON TOF TP</code> (IN, PT → Q, ET), <code>CTU</code> (CU, R, PV → Q, CV), <code>CTD</code> (CD, LD, PV), <code>CTUD</code>, <code>R_TRIG F_TRIG</code> (CLK → Q), <code>SR</code> (S1, R → Q1), <code>RS</code> (S, R1 → Q1). Aufruf: <code>T1(IN := Start, PT := T#5s);</code> danach <code>T1.Q</code>.</details>`;
+
+  function openCode(el) {
+    const isPlc = el.type === 'plc';
+    const body = `<div class="codewrap"><textarea class="code" id="codeTA" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+<div id="codeMsg" class="codeerr"></div><div class="ref">${isPlc ? REF_ST : REF_MCU}</div></div>`;
+    const check = (applyIt) => {
+      const code = $('#codeTA').value, msg = $('#codeMsg');
+      if (isPlc) {
+        try { compileST(code); } catch (e) { msg.className = 'codeerr'; msg.textContent = '✗ ' + (e.line ? 'Zeile ' + e.line + ': ' : '') + e.message; return false; }
+      } else {
+        const c = compileArduino(code);
+        if (c.error) { msg.className = 'codeerr'; msg.textContent = '✗ ' + c.error; return false; }
+      }
+      msg.className = 'codeerr codeok'; msg.textContent = applyIt ? '✓ Übernommen und neu gestartet' : '✓ Keine Fehler gefunden';
+      if (applyIt) {
+        pushUndo(); el.p.code = code; el.reset(); sim.matrixDirty = true; changed(); showInfo(true);
+        if (!isPlc) logLine((el.p.name || 'MCU') + ': Programm neu gestartet');
+      }
+      return true;
+    };
+    openDlg({
+      title: (isPlc ? 'SPS-Programm (Strukturierter Text)' : 'MCU-Programm (Arduino-C)') + ' – ' + (el.p.name || ''),
+      body, wide: true,
+      buttons: [{ label: 'Eigenschaften', fn: () => { setTimeout(() => openProps(el), 0); } }, { label: 'Prüfen', fn: () => { check(false); return false; } }, { label: 'Übernehmen', fn: () => { check(true); return false; } }, { label: 'OK', pri: true, fn: () => check(true) }],
+      onOpen: () => {
+        const ta = $('#codeTA');
+        ta.value = el.p.code;
+        ta.addEventListener('keydown', e => {
+          if (e.key === 'Tab') { e.preventDefault(); const s = ta.selectionStart, en = ta.selectionEnd; ta.value = ta.value.slice(0, s) + '  ' + ta.value.slice(en); ta.selectionStart = ta.selectionEnd = s + 2; }
+          if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); check(true); }
+        });
+        if (window.innerWidth > 820) ta.focus();
+        if (el.err) { $('#codeMsg').textContent = '⚠ ' + el.err; }
+      },
+    });
+  }
+
+  // ---------- Oszilloskop ----------
+  const SC_LEN = 2048, SC_COL = ['#ffd54f', '#4fc3ff', '#ff8a80', '#a5d6a7'];
+  const scope = { chs: [], idx: 0, count: 0, div: 1, cnt: 0, t: new Float64Array(SC_LEN) };
+  const scv = $('#scope'), sctx = scv.getContext('2d');
+  [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v === 1 ? 'jeder Schritt' : 'jeder ' + v + '.'; $('#scopeDiv').appendChild(o); });
+  $('#scopeDiv').onchange = () => { scope.div = +$('#scopeDiv').value; scopeReset(); };
+  function addScope(el, q) {
+    if (scope.chs.find(c => c.el === el && c.q === q)) return openBottom('scope');
+    if (scope.chs.length >= 4) scope.chs.shift();
+    const used = scope.chs.map(c => c.col);
+    scope.chs.push({ el, q, col: SC_COL.find(c => !used.includes(c)), buf: new Float32Array(SC_LEN) });
+    scopeReset(); openBottom('scope');
+  }
+  function scopeReset() { scope.idx = 0; scope.count = 0; scope.cnt = 0; for (const c of scope.chs) c.buf.fill(0); renderScope(); }
+  function cleanScope() { const n = scope.chs.length; scope.chs = scope.chs.filter(c => sim.els.includes(c.el)); if (n !== scope.chs.length) renderScope(); }
+  function scopeTick() {
+    if (!scope.chs.length) return;
+    if (++scope.cnt < scope.div) return;
+    scope.cnt = 0;
+    const i = scope.idx;
+    for (const c of scope.chs) { let v = 0; try { v = c.q === 'v' ? c.el.getV() : c.el.getI(); } catch (e) { } c.buf[i] = v; }
+    scope.t[i] = sim.t;
+    scope.idx = (i + 1) % SC_LEN; scope.count = Math.min(SC_LEN, scope.count + 1);
+  }
+  function resizeScope() {
+    const r = scv.getBoundingClientRect();
+    scv.width = Math.max(10, Math.round(r.width * dpr)); scv.height = Math.max(10, Math.round(r.height * dpr));
+    renderScope();
+  }
+  function renderScope() {
+    const w = scv.width / dpr, h = scv.height / dpr;
+    if (w < 20) return;
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    sctx.fillStyle = '#0b0f14'; sctx.fillRect(0, 0, w, h);
+    sctx.strokeStyle = '#1d2733'; sctx.lineWidth = 1;
+    for (let i = 1; i < 10; i++) { sctx.beginPath(); sctx.moveTo(i * w / 10, 0); sctx.lineTo(i * w / 10, h); sctx.stroke(); }
+    for (let i = 1; i < 8; i++) { sctx.beginPath(); sctx.moveTo(0, i * h / 8); sctx.lineTo(w, i * h / 8); sctx.stroke(); }
+    sctx.strokeStyle = '#2c3a4a'; sctx.beginPath(); sctx.moveTo(0, h / 2); sctx.lineTo(w, h / 2); sctx.stroke();
+    const n = scope.count, start = (scope.idx - n + SC_LEN) % SC_LEN;
+    let leg = '';
+    if (!scope.chs.length) {
+      sctx.fillStyle = '#5d6d80'; sctx.font = '13px system-ui'; sctx.textAlign = 'center';
+      sctx.fillText('Bauteil auswählen und im Infofeld „∿ U“ oder „∿ I“ antippen', w / 2, h / 2 - 8);
+    }
+    for (const c of scope.chs) {
+      let mn = Infinity, mx = -Infinity;
+      for (let k = 0; k < n; k++) { const v = c.buf[(start + k) % SC_LEN]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      if (!n) { mn = -1; mx = 1; }
+      let a = Math.max(Math.abs(mn), Math.abs(mx));
+      if (a < 1e-12) a = 1;
+      const nice = Math.pow(10, Math.ceil(Math.log10(a)));
+      const rng = a <= nice * 0.2 ? nice * 0.2 : a <= nice * 0.5 ? nice * 0.5 : nice;
+      sctx.strokeStyle = c.col; sctx.lineWidth = 1.6; sctx.beginPath();
+      for (let k = 0; k < n; k++) {
+        const v = c.buf[(start + k) % SC_LEN];
+        const x = k / (SC_LEN - 1) * w, y = h / 2 - v / rng * (h / 2 - 6);
+        if (k === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+      }
+      sctx.stroke();
+      const last = n ? c.buf[(scope.idx - 1 + SC_LEN) % SC_LEN] : 0;
+      const u = c.q === 'v' ? 'V' : 'A';
+      leg += `<div class="ch" style="color:${c.col}" data-i="${scope.chs.indexOf(c)}" title="Antippen zum Entfernen">${esc((c.el.p.name || c.el.constructor.title).slice(0, 22))} ${c.q === 'v' ? 'U' : 'I'} = ${esc(fmtSI(last, u))} · ±${esc(fmtSI(rng, u))} ✕</div>`;
+    }
+    if (n > 1) {
+      const span = (scope.t[(scope.idx - 1 + SC_LEN) % SC_LEN] - scope.t[start]) * (SC_LEN - 1) / (n - 1);
+      sctx.fillStyle = '#7f8b99'; sctx.font = '11px ui-monospace, monospace'; sctx.textAlign = 'right';
+      sctx.fillText(fmtSI(span / 10, 's') + '/Div', w - 8, h - 8);
+    }
+    const lg = $('#scopeLegend');
+    if (lg._h !== leg) {
+      lg.innerHTML = leg; lg._h = leg;
+      lg.querySelectorAll('.ch').forEach(d => d.onclick = () => { scope.chs.splice(+d.dataset.i, 1); renderScope(); });
+    }
+  }
+  $('#scopeClear').onclick = () => { scope.chs = []; renderScope(); };
+
+  function openBottom(tab) {
+    document.body.classList.add('botopen');
+    $('#bottom').classList.remove('hidden');
+    if (tab) { $$('.btab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab)); $$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + tab)); }
+    $('#tbBottom').classList.add('active');
+    setTimeout(resize, 30);
+  }
+  function closeBottom() { document.body.classList.remove('botopen'); $('#bottom').classList.add('hidden'); $('#tbBottom').classList.remove('active'); setTimeout(resize, 30); }
+  $$('.btab').forEach(b => b.onclick = () => openBottom(b.dataset.tab));
+  $('#bottomClose').onclick = closeBottom;
+  $('#tbBottom').onclick = () => $('#bottom').classList.contains('hidden') ? openBottom() : closeBottom();
+
+  // ---------- Konsole ----------
+  const consoleLines = [];
+  function logLine(t) {
+    consoleLines.push(t);
+    if (consoleLines.length > 400) consoleLines.splice(0, consoleLines.length - 400);
+    const c = $('#console');
+    c.textContent = consoleLines.join('\n');
+    c.scrollTop = c.scrollHeight;
+  }
+  function clearConsole() { consoleLines.length = 0; $('#console').textContent = ''; }
+  mcuLog = (el, txt) => logLine(`[${el.p.name || 'MCU'} ${sim.t.toFixed(3)} s] ${txt}`);
+  plcLog = (el, txt) => logLine(`[${el.p.name || 'SPS'}] ${txt}`);
+
+  // ---------- Menüs ----------
+  function menuItems(name) {
+    const S = (l, k, fn) => ({ l, k, fn });
+    switch (name) {
+      case 'file': return [
+        S('Neue Schaltung', '', newCircuit), S('Öffnen …', '', () => $('#fileIn').click()), S('Speichern (.json)', 'Strg+S', saveFile), '-',
+        S('🔗 Link zum Teilen …', '', shareDlg), S('Als Text exportieren …', '', exportDlg), S('Import (Text / Falstad-Link) …', '', importDlg), '-',
+        S('Als Bild speichern (PNG)', '', savePNG)];
+      case 'edit': return [
+        S('Rückgängig', 'Strg+Z', undo), S('Wiederholen', 'Strg+Y', redo), '-',
+        S('Ausschneiden', 'Strg+X', () => copySel(true)), S('Kopieren', 'Strg+C', () => copySel(false)), S('Einfügen', 'Strg+V', paste),
+        S('Duplizieren', 'Strg+D', () => { copySel(false); paste(); }), S('Löschen', 'Entf', deleteSel), '-',
+        S('Drehen', 'R', rotateSel), S('Spiegeln / Richtung tauschen', 'F', flipSel), S('Alles auswählen', 'Strg+A', selectAll)];
+      case 'sim': return [
+        S(running ? 'Anhalten' : 'Starten', 'Leertaste', () => toggleRun()), S('Zurücksetzen', '', resetSim), '-',
+        S('Einstellungen …', '', settingsDlg), S('Oszilloskop / Konsole', '', () => openBottom())];
+      case 'examples': {
+        const out = []; let cat = null;
+        EXAMPLES.forEach((ex, i) => { if (ex.cat !== cat) { cat = ex.cat; out.push({ h: cat }); } out.push(S(ex.name, '', () => loadExample(i))); });
+        return out;
+      }
+      case 'all': return ['file', 'edit', 'sim', 'help'].flatMap(n => [{ h: { file: 'Datei', edit: 'Bearbeiten', sim: 'Simulation', help: 'Hilfe' }[n] }, ...menuItems(n).filter(x => x !== '-')]);
+      case 'help': return [S('Bedienung', '', () => helpDlg('use')), S('Mikrocontroller-Referenz', '', () => helpDlg('mcu')), S('SPS-Referenz (ST)', '', () => helpDlg('plc')), S('VPS / Schütztechnik', '', () => helpDlg('vps')), '-', S('Über Schaltwerk', '', () => helpDlg('about'))];
+    }
+    return [];
+  }
+  let openMenuName = null;
+  function openMenu(btn) {
+    const name = btn.dataset.menu;
+    if (openMenuName === name) return closeMenu();
+    closeMenu();
+    openMenuName = name;
+    btn.classList.add('open');
+    const pop = $('#menuPop');
+    pop.innerHTML = '';
+    for (const it of menuItems(name)) {
+      if (it === '-') { pop.appendChild(document.createElement('hr')); continue; }
+      if (it.h) { const d = document.createElement('div'); d.className = 'mh'; d.textContent = it.h; pop.appendChild(d); continue; }
+      const b = document.createElement('button');
+      b.className = 'mi'; b.innerHTML = `<span>${esc(it.l)}</span><span class="k">${esc(it.k)}</span>`;
+      b.onclick = () => { closeMenu(); it.fn(); };
+      pop.appendChild(b);
+    }
+    pop.classList.remove('hidden');
+    const r = btn.getBoundingClientRect();
+    const pw = pop.offsetWidth;
+    pop.style.left = Math.max(6, Math.min(r.left, window.innerWidth - pw - 6)) + 'px';
+    pop.style.top = (r.bottom + 4) + 'px';
+  }
+  function closeMenu() { openMenuName = null; $('#menuPop').classList.add('hidden'); $$('.mbtn').forEach(b => b.classList.remove('open')); }
+  $$('.mbtn').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); openMenu(b); }));
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('#menuPop') && !e.target.closest('.mbtn')) closeMenu(); });
+
+  // ---------- Laden / Speichern / Teilen ----------
+  function applyCircuit(obj, { fit = true, keepUndo = false } = {}) {
+    const { els, settings, skipped } = deserialize(obj);
+    if (!keepUndo && sim.els.length) pushUndo();
+    sim.els = els;
+    sim.dt = settings.dt || 5e-6;
+    sim.integ = settings.integ || 'gear';
+    circ.speed = settings.speed || 0.001;
+    $('#speed').value = sliderFromSpeed(circ.speed);
+    $('#speed').title = speedLabel();
+    selection.clear(); scope.chs = [];
+    sim.reset(); clearConsole(); vrange = 5;
+    changed(); showInfo(true);
+    if (fit) fitView();
+    renderScope();
+    if (skipped && skipped.length) toast('Unbekannte Bauteile übersprungen: ' + skipped.join(', '));
+  }
+  function loadExample(i) {
+    const ex = EXAMPLES[i];
+    applyCircuit({ e: ex.e, s: ex.s });
+    if (ex.scope) { for (const [idx, q] of ex.scope) if (sim.els[idx]) addScope(sim.els[idx], q); }
+    else if (ex.console || sim.els.some(e => e.type === 'mcu')) openBottom('console');
+    else closeBottom();
+    setTimeout(fitView, 80);
+    toggleRun(true);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  function newCircuit() {
+    openDlg({
+      title: 'Neue Schaltung', body: '<p>Aktuelle Schaltung verwerfen? (Rückgängig ist möglich.)</p>',
+      buttons: [{ label: 'Abbrechen' }, { label: 'Neu', pri: true, fn: () => { applyCircuit({ e: [], s: { dt: 5e-6, speed: 0.001 } }); history.replaceState(null, '', location.pathname); } }],
+    });
+  }
+  function download(name, data, type) {
+    const a = document.createElement('a');
+    a.href = typeof data === 'string' ? URL.createObjectURL(new Blob([data], { type })) : data;
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); if (typeof data === 'string') URL.revokeObjectURL(a.href); }, 500);
+  }
+  function saveFile() { download('schaltung.json', JSON.stringify(serialize(sim.els, circSettings()), null, 1), 'application/json'); }
+  function savePNG() { render(); cv.toBlob(b => download('schaltung.png', URL.createObjectURL(b))); }
+  $('#fileIn').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const txt = await f.text();
+    e.target.value = '';
+    importText(txt);
+  });
+  function importText(txt) {
+    txt = txt.trim();
+    try {
+      if (txt.startsWith('{')) { applyCircuit(JSON.parse(txt)); toast('Schaltung geladen'); return true; }
+      if (/#[cj]=/.test(txt) && !/falstad|ctz=|cct=/.test(txt)) { decodeShare(txt.slice(txt.indexOf('#'))).then(o => { if (o) applyCircuit(o); }); return true; }
+      const r = importFalstad(txt);
+      applyCircuit({ e: serialize(r.els).e, s: { dt: r.settings.dt || 5e-6, speed: 0.002 } });
+      const sk = Object.entries(r.skipped);
+      toast(`Falstad-Import: ${r.els.length} Bauteile` + (sk.length ? ' · übersprungen: ' + sk.map(([k, v]) => v + '× ' + k).join(', ') : ''), 5000);
+      return true;
+    } catch (err) { toast('Import fehlgeschlagen: ' + err.message, 4000); return false; }
+  }
+  async function shareURL() {
+    const code = await encodeShare(serialize(sim.els, circSettings()));
+    return location.href.split('#')[0].split('?')[0] + '#' + code;
+  }
+  async function shareDlg() {
+    const url = await shareURL();
+    history.replaceState(null, '', url);
+    const local = location.protocol === 'file:';
+    openDlg({
+      title: 'Schaltung teilen',
+      body: `<p>Die komplette Schaltung (inkl. MCU-/SPS-Programm) steckt komprimiert im Link – kein Server nötig.</p>
+<div class="sharebox"><input id="shareUrl" readonly value="${esc(url)}"><button class="btn pri" id="shareCopy">Kopieren</button></div>
+<p class="ref">${url.length.toLocaleString('de-DE')} Zeichen${local ? '<br>⚠ Du nutzt Schaltwerk als lokale Datei. Damit andere den Link öffnen können, veröffentliche das Projekt z. B. über GitHub Pages (siehe README).' : ''}</p>`,
+      buttons: (navigator.share ? [{ label: 'Teilen …', fn: () => { navigator.share({ title: 'Schaltwerk-Schaltung', url }).catch(() => { }); } }] : []).concat([{ label: 'Schließen', pri: true }]),
+      onOpen: () => {
+        $('#shareCopy').onclick = async () => {
+          try { await navigator.clipboard.writeText(url); toast('Link kopiert'); } catch (e) { $('#shareUrl').select(); document.execCommand('copy'); toast('Link kopiert'); }
+        };
+      },
+    });
+  }
+  $('#btnShare').onclick = shareDlg;
+  function exportDlg() {
+    const txt = JSON.stringify(serialize(sim.els, circSettings()));
+    openDlg({
+      title: 'Als Text exportieren', body: `<textarea class="code plain" id="expTA" style="min-height:240px;white-space:pre-wrap" readonly>${esc(txt)}</textarea>`,
+      buttons: [{ label: 'Kopieren', fn: async () => { try { await navigator.clipboard.writeText(txt); toast('Kopiert'); } catch (e) { $('#expTA').select(); document.execCommand('copy'); toast('Kopiert'); } return false; } }, { label: 'Schließen', pri: true }],
+    });
+  }
+  function importDlg() {
+    openDlg({
+      title: 'Importieren',
+      body: `<p>Füge hier ein: Schaltwerk-Text (JSON), einen Schaltwerk-Link, einen <b>Falstad-Link</b> (<code>…circuitjs.html?ctz=…</code>) oder Falstad-Text (Datei → Export As Text).</p>
+<textarea class="code" id="impTA" style="min-height:220px" placeholder="Hier einfügen …"></textarea>
+<p class="ref">Falstad-Import übernimmt Drähte, R, C, L, Dioden, LEDs, Schalter, Quellen, Masse, Lampen, Logik-E/A und Text. Andere Bauteile werden übersprungen.</p>`,
+      buttons: [{ label: 'Abbrechen' }, { label: 'Importieren', pri: true, fn: () => importText($('#impTA').value) }],
+    });
+  }
+
+  function settingsDlg() {
+    const body = `
+<div class="field"><label>Zeitschritt pro Simulationsschritt</label><div class="row"><input type="text" id="setDt" value="${esc(fmtVal(sim.dt))}"><span class="unit">s</span></div></div>
+<div class="field"><label>Simulationsgeschwindigkeit: <b id="setSpL"></b></label><input type="range" id="setSp" min="0" max="100" value="${sliderFromSpeed(circ.speed)}"></div>
+<div class="field"><label>Integrationsverfahren</label><select id="setInteg"><option value="gear">Gear 2 (stabil, empfohlen)</option><option value="trap">Trapez (genau, kann bei Schaltvorgängen schwingen)</option><option value="be">Euler rückwärts (sehr stabil, dämpft)</option></select></div>
+<div class="field"><label>Schaltzeichen</label><select id="setSym"><option value="din">DIN / IEC (Europa)</option><option value="ansi">ANSI (USA)</option></select></div>
+<div class="field check"><input type="checkbox" id="setV" ${prefs.showV ? 'checked' : ''}><label for="setV">Spannungen farbig anzeigen</label></div>
+<div class="field check"><input type="checkbox" id="setVals" ${prefs.showVals ? 'checked' : ''}><label for="setVals">Bauteilwerte anzeigen</label></div>
+<div class="field check"><input type="checkbox" id="setDots" ${prefs.dots ? 'checked' : ''}><label for="setDots">Stromfluss animieren</label></div>
+<div class="field check"><input type="checkbox" id="setGrid" ${prefs.grid ? 'checked' : ''}><label for="setGrid">Raster anzeigen</label></div>
+<div class="field"><label>Geschwindigkeit der Strompunkte</label><input type="range" id="setDs" min="0.1" max="4" step="0.1" value="${prefs.dotSpeed}"></div>
+<p class="ref">Tipp: Für MCU-, SPS- und VPS-Schaltungen Zeitschritt <code>1m</code> und Geschwindigkeit „Echtzeit“; für Analogschaltungen kleine Zeitschritte (z. B. <code>5u</code>).</p>
+<div class="btns" style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" id="preRT">MCU/SPS/VPS: 1 ms, Echtzeit</button><button class="btn" id="preAn">Analog: 5 µs, langsam</button></div>`;
+    openDlg({
+      title: 'Einstellungen', body,
+      buttons: [{ label: 'Abbrechen' }, {
+        label: 'Übernehmen', pri: true, fn: () => {
+          const dt = parseSI($('#setDt').value);
+          if (!(dt > 0 && dt < 1)) { toast('Ungültiger Zeitschritt'); return false; }
+          pushUndo();
+          sim.dt = dt; sim.integ = $('#setInteg').value;
+          circ.speed = speedFromSlider(+$('#setSp').value); $('#speed').value = $('#setSp').value; $('#speed').title = speedLabel();
+          prefs.sym = $('#setSym').value; prefs.showV = $('#setV').checked; prefs.showVals = $('#setVals').checked; prefs.dots = $('#setDots').checked; prefs.grid = $('#setGrid').checked; prefs.dotSpeed = +$('#setDs').value;
+          store.set('schaltwerk.prefs', prefs);
+          sim.needAnalyze = true; changed(); buildPalette($('#palSearch').value);
+        },
+      }],
+      onOpen: () => {
+        $('#setInteg').value = sim.integ; $('#setSym').value = prefs.sym;
+        const upd = () => { const s = speedFromSlider(+$('#setSp').value); $('#setSpL').textContent = fmtSI(s, 's') + '/s' + (Math.abs(s - 1) < 0.05 ? ' (Echtzeit)' : ''); };
+        $('#setSp').oninput = upd; upd();
+        $('#preRT').onclick = () => { $('#setDt').value = '1m'; $('#setSp').value = sliderFromSpeed(1); upd(); };
+        $('#preAn').onclick = () => { $('#setDt').value = '5u'; $('#setSp').value = sliderFromSpeed(0.002); upd(); };
+      },
+    });
+  }
+
+  function helpDlg(topic) {
+    const T = {
+      use: ['Bedienung', `<div class="help">
+<h4>Bauteile platzieren</h4><ul>
+<li>Bauteil in der Palette wählen, dann auf der Arbeitsfläche <b>aufziehen</b> (Zweipole wie Widerstand, Draht) oder <b>antippen</b> (ICs, Transistoren, MCU, SPS).</li>
+<li>Anschlüsse sind verbunden, wenn ihre Enden auf <b>demselben Rasterpunkt</b> liegen. Offene Enden werden rot markiert.</li>
+<li>Draht-Werkzeug (<kbd>W</kbd>) bleibt aktiv, bis du <kbd>Esc</kbd> drückst oder „Auswahl“ wählst.</li></ul>
+<h4>Bearbeiten</h4><ul>
+<li>Antippen = auswählen; Schalter/Taster werden dabei betätigt. Ziehen = verschieben. Endpunkte eines ausgewählten Zweipols ziehen = Länge/Richtung ändern.</li>
+<li>Doppelklick bzw. <b>lange drücken</b> = Eigenschaften bzw. Programm bearbeiten.</li>
+<li><kbd>R</kbd> drehen, <kbd>F</kbd> spiegeln, <kbd>Entf</kbd> löschen, <kbd>Strg</kbd>+<kbd>Z</kbd>/<kbd>Y</kbd> rückgängig/wiederholen, <kbd>Strg</kbd>+<kbd>C</kbd>/<kbd>V</kbd>/<kbd>D</kbd>.</li>
+<li>Maus: Rahmen ziehen = Mehrfachauswahl, rechte/mittlere Taste = verschieben, Mausrad = Zoom, <kbd>Shift</kbd>+Rad über Poti = verstellen.</li>
+<li>Touch: ein Finger auf freier Fläche = verschieben, zwei Finger = zoomen. „Bedienen“ sperrt das Verschieben, damit nur Schalter bedient werden.</li></ul>
+<h4>Messen</h4><ul><li>Farben: grün = positive, rot = negative Spannung, gelbe Punkte = Stromfluss.</li>
+<li>Bauteil auswählen → Infofeld zeigt U, I, P. „∿ U“ / „∿ I“ legt einen Kanal aufs Oszilloskop (bis zu 4).</li></ul>
+<h4>Teilen</h4><ul><li>„🔗 Teilen“ erzeugt einen Link, der die ganze Schaltung enthält. Zusätzlich: Datei speichern (.json), Text-Export, Falstad-Import.</li>
+<li>Deine Schaltung wird automatisch im Browser zwischengespeichert.</li></ul></div>`],
+      mcu: ['Mikrocontroller-Referenz', `<div class="ref">${REF_MCU}</div>`],
+      plc: ['SPS-Referenz (Strukturierter Text)', `<div class="ref">${REF_ST}</div>`],
+      vps: ['VPS / Schütztechnik', `<div class="help">
+<p>Verbindungsprogrammierte Steuerungen werden in <b>aufgelöster Darstellung</b> gezeichnet: Spule und Kontakte sind getrennte Symbole, die über die Bezeichnung zusammengehören.</p><ul>
+<li><b>Schützspule</b> (K1, K2 …): Bezeichnung in den Eigenschaften. Funktion: Schütz/Relais, Zeitrelais anzugs- oder abfallverzögert mit Verzögerungszeit.</li>
+<li><b>Schließer/Öffner</b>: In den Eigenschaften „Gehört zu Spule“ = z. B. <code>K1</code> eintragen. Klemmenbezeichnung (13/14, 21/22 …) ist frei wählbar.</li>
+<li>Spule zieht bei 70 % und fällt bei 40 % des Nennstroms ab, Schaltzeit einstellbar (Standard 5 ms).</li>
+<li>Kompakt-Bauteile (Schütz 2S+1Ö, Relais mit Wechsler, Zeitrelais) haben Spule und Kontakte in einem Symbol – praktisch an MCU-Ausgängen.</li>
+<li>Beispiele: Selbsthaltung, Treppenhauslicht, Wendeschützschaltung mit Verriegelung.</li></ul></div>`],
+      about: ['Über Schaltwerk', `<div class="help"><p><b>Schaltwerk</b> ist ein freier Schaltungssimulator im Browser – inspiriert vom Falstad Circuit Simulator, erweitert um Mikrocontroller, SPS (Strukturierter Text) und VPS (Schütztechnik).</p>
+<ul><li>Simulation: modifizierte Knotenpunktanalyse mit Newton-Raphson (Dioden, Transistoren, OPV) und Gear-2-Integration.</li>
+<li>Alles läuft lokal im Browser, es werden keine Daten an einen Server geschickt.</li><li>Lizenz: MIT. Quellcode und Download: siehe GitHub-Repository.</li></ul></div>`],
+    };
+    const [t, b] = T[topic];
+    openDlg({ title: t, body: b, buttons: [{ label: 'Schließen', pri: true }] });
+  }
+
+  // ---------- Werkzeugleiste ----------
+  $$('#toolbar [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+  $('#tbParts').onclick = () => {
+    if (window.innerWidth <= 820) $('#palette').classList.toggle('open');
+    else { $('#palSearch').focus(); $('#palSearch').select(); }
+  };
+  $('#palClose').onclick = () => $('#palette').classList.remove('open');
+  $('#tbLock').onclick = () => {
+    const l = !lock; setTool('select'); lock = l;
+    $('#tbLock').classList.toggle('active', lock);
+    toast(lock ? 'Bedienmodus: Schalter bedienen, nichts verschieben' : 'Bearbeitungsmodus');
+    markDirty();
+  };
+  $('#tbRot').onclick = rotateSel;
+  $('#tbDel').onclick = deleteSel;
+  $('#tbUndo').onclick = undo;
+  $('#tbRedo').onclick = redo;
+  $('#tbFit').onclick = fitView;
+  $('#btnRun').onclick = () => toggleRun();
+  $('#btnReset').onclick = resetSim;
+  $('#speed').oninput = () => { circ.speed = speedFromSlider(+$('#speed').value); $('#speed').title = speedLabel(); toast(speedLabel(), 1200); changed(); };
+  $('#palSearch').addEventListener('input', () => buildPalette($('#palSearch').value));
+  window.addEventListener('resize', resize);
+  window.addEventListener('hashchange', () => loadFromHash());
+
+  async function loadFromHash() {
+    const h = location.hash;
+    if (/^#[cj]=/.test(h)) {
+      try { const o = await decodeShare(h); if (o) { applyCircuit(o, { keepUndo: true }); if (sim.els.some(e => e.type === 'mcu')) { openBottom('console'); setTimeout(fitView, 80); } return true; } }
+      catch (e) { toast('Link konnte nicht gelesen werden: ' + e.message, 4000); }
+    }
+    const q = location.search;
+    if (/[?&](ctz|cct)=/.test(q)) { return importText(location.href); }
+    return false;
+  }
+
+  // ---------- Start ----------
+  async function init() {
+    buildPalette();
+    resize();
+    $('#speed').value = sliderFromSpeed(circ.speed);
+    if (await loadFromHash()) { }
+    else {
+      const saved = store.get('schaltwerk.autosave', null);
+      if (saved && saved.e && saved.e.length) { try { applyCircuit(saved, { keepUndo: true }); } catch (e) { loadExample(0); } }
+      else loadExample(0);
+    }
+    undoStack.length = 0;
+    requestAnimationFrame(frame);
+  }
+  window.SW = { sim, view, toWorld, selection };
+  init();
+})();

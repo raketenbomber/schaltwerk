@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Schaltwerk – Schaltungssimulator mit MCU, SPS &amp; VPS</title>
+<meta name="description" content="Schaltungssimulator im Browser: Analogtechnik, Digitaltechnik, Arduino-ähnlicher Mikrocontroller, SPS mit Strukturiertem Text und VPS mit Relais, Schützen und Zeitrelais. Schaltungen per Link teilen.">
+<meta name="theme-color" content="#0f141a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f141a'/%3E%3Cpath d='M18 3 7 18h7l-2 11 11-15h-7z' fill='%23ffd54f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand" title="Schaltwerk"><span class="logo">⚡</span><span class="bname">Schaltwerk</span></div>
+  <nav id="menus">
+    <button class="mbtn only-mobile" data-menu="all">☰ Menü</button>
+    <button class="mbtn desk" data-menu="file">Datei</button>
+    <button class="mbtn desk" data-menu="edit">Bearbeiten</button>
+    <button class="mbtn desk" data-menu="sim">Simulation</button>
+    <button class="mbtn" data-menu="examples">Beispiele</button>
+    <button class="mbtn desk" data-menu="help">Hilfe</button>
+  </nav>
+  <div class="simctl">
+    <button id="btnRun" class="ibtn run" title="Start/Stopp (Leertaste)">⏸</button>
+    <button id="btnReset" class="ibtn" title="Zurücksetzen">⟲</button>
+    <input id="speed" type="range" min="0" max="100" step="1" title="Simulationsgeschwindigkeit">
+    <span id="simtime" class="mono">t = 0 s</span>
+    <button id="btnShare" class="ibtn share" title="Link zum Teilen">🔗<span class="lbl"> Teilen</span></button>
+  </div>
+</header>
+
+<div id="menuPop" class="menupop hidden"></div>
+
+<main id="main">
+  <aside id="palette">
+    <div class="palhead">
+      <input id="palSearch" type="search" placeholder="Bauteil suchen …" autocomplete="off">
+      <button id="palClose" class="ibtn only-mobile" title="Schließen">✕</button>
+    </div>
+    <div id="palList"></div>
+  </aside>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="status" class="status"></div>
+    <div id="toolbar">
+      <button data-tool="select" class="tbtn active" title="Auswählen/Verschieben (Esc)">↖<span>Auswahl</span></button>
+      <button data-tool="wire" class="tbtn" title="Draht zeichnen (W)">╱<span>Draht</span></button>
+      <button id="tbParts" class="tbtn" title="Bauteile">＋<span>Bauteile</span></button>
+      <button id="tbLock" class="tbtn" title="Bedienmodus: nur Schalter bedienen, nichts verschieben">✋<span>Bedienen</span></button>
+      <span class="sep"></span>
+      <button id="tbRot" class="tbtn" title="Drehen (R)">⟳<span>Drehen</span></button>
+      <button id="tbDel" class="tbtn" title="Löschen (Entf)">🗑<span>Löschen</span></button>
+      <button id="tbUndo" class="tbtn" title="Rückgängig (Strg+Z)">↶<span>Zurück</span></button>
+      <button id="tbRedo" class="tbtn" title="Wiederholen (Strg+Y)">↷<span>Vor</span></button>
+      <span class="sep"></span>
+      <button id="tbFit" class="tbtn" title="Alles anzeigen">⤢<span>Ansicht</span></button>
+      <button id="tbBottom" class="tbtn" title="Oszilloskop / Konsole">∿<span>Oszi</span></button>
+    </div>
+    <div id="info" class="info hidden"></div>
+  </div>
+</main>
+
+<section id="bottom" class="hidden">
+  <div class="btabs">
+    <button data-tab="scope" class="btab active">Oszilloskop</button>
+    <button data-tab="console" class="btab">Konsole</button>
+    <span class="grow"></span>
+    <label class="mini">Zeitbasis <select id="scopeDiv"></select></label>
+    <button id="scopeClear" class="ibtn" title="Kanäle entfernen">⌫</button>
+    <button id="bottomClose" class="ibtn" title="Schließen">✕</button>
+  </div>
+  <div class="bbody">
+    <div id="tab-scope" class="tab active"><canvas id="scope"></canvas><div id="scopeLegend"></div></div>
+    <div id="tab-console" class="tab"><pre id="console"></pre></div>
+  </div>
+</section>
+
+<div id="dlgWrap" class="dlgwrap hidden"><div id="dlg" class="dlg"></div></div>
+<div id="toast" class="toast hidden"></div>
+<input id="fileIn" type="file" accept=".json,.txt,application/json,text/plain" hidden>
+
+<script src="js/core.js"></script>
+<script src="js/elements.js"></script>
+<script src="js/mcu.js"></script>
+<script src="js/plc.js"></script>
+<script src="js/io.js"></script>
+<script src="js/examples.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
