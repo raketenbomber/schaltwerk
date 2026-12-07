@@ -18,6 +18,8 @@ Schaltwerk ist ein Schaltungssimulator, der komplett im Browser läuft. Er ist v
 - **Helles und dunkles Design**: folgt automatisch der Windows- bzw. System-Einstellung, umschaltbar über ☀️/🌙 oder <kbd>Strg</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>
 - **Windows-Bedienung**: Rechtsklick-Kontextmenü, Strg-Tastenkürzel, F1/F2/F5, Pfeiltasten, Tab, <kbd>Strg</kbd>+Ziehen zum Kopieren. Alle Kürzel zeigt <kbd>F1</kbd>.
 
+**▶ Online starten: https://raketenbomber.github.io/schaltwerk/**
+
 > Alles läuft lokal im Browser. Es werden keine Daten an einen Server geschickt.
 
 ---
@@ -27,12 +29,12 @@ Schaltwerk ist ein Schaltungssimulator, der komplett im Browser läuft. Er ist v
 1. Neues Repository auf GitHub anlegen, z. B. `schaltwerk`.
 2. Den Inhalt dieses Ordners hochladen, entweder über **„Add file → Upload files“** oder per Git:
    ```bash
-   git remote add origin https://github.com/DEIN-NAME/schaltwerk.git
+   git remote add origin https://github.com/raketenbomber/schaltwerk.git
    git push -u origin main
    ```
 3. Im Repository: **Settings → Pages → Build and deployment → Source: „Deploy from a branch“**, dann Branch `main` und Ordner `/ (root)` wählen und speichern.
 4. Nach ca. einer Minute ist der Simulator erreichbar unter
-   **`https://DEIN-NAME.github.io/schaltwerk/`**
+   **`https://raketenbomber.github.io/schaltwerk/`**
 
 Ab dann funktionieren auch die Teilen-Links für alle.
 
