@@ -110,11 +110,15 @@ function arduinoToJS(src) {
   s = s.replace(/^[ \t]*#\s*include[^\n]*$/gm, '');
   s = s.replace(/^[ \t]*#\s*define\s+(\w+)\s+([^\n]+)$/gm, (a, n, v) => `const ${n} = ${v.replace(/\/\/.*$/, '').trim()};`);
   s = s.replace(/^[ \t]*#[^\n]*$/gm, '');
+  // Zahlen-Endungen (1000UL, 2.5f) und Binärkonstanten (B1010)
+  s = s.replace(/\b(0[xX][0-9a-fA-F]+|\d+)(?:UL|LU|ULL|LL|ul|lu|ull|ll|U|L|u|l)\b/g, '$1');
+  s = s.replace(/\b(\d+\.\d*|\.\d+|\d+\.?\d*[eE][-+]?\d+)[fF]\b/g, '$1');
+  s = s.replace(/\bB([01]{1,8})\b/g, '0b$1');
   // Prototypen entfernen
   s = s.replace(new RegExp(`^[ \\t]*(?:static\\s+|inline\\s+)*(?:void|${C_TYPES})\\s*[*&]?\\s+\\w+\\s*\\([^)]*\\)\\s*;`, 'gm'), '');
   // Funktionsdefinitionen
   const userFns = [];
-  s = s.replace(new RegExp(`(^|\\n)([ \\t]*)(?:static\\s+|inline\\s+)*(?:void|${C_TYPES})\\s*[*&]?\\s+(\\w+)\\s*\\(([^)]*)\\)\\s*(?=\\{)`, 'g'),
+  s = s.replace(new RegExp(`(^|[\\n;}])([ \\t]*)(?:static\\s+|inline\\s+)*(?:void|${C_TYPES})\\s*[*&]?\\s+(\\w+)\\s*\\(([^)]*)\\)\\s*(?=\\{)`, 'g'),
     (a, nl, ind, name, params) => {
       userFns.push(name);
       const ps = params.split(',').map(p => p.trim()).filter(p => p && p !== 'void')
@@ -140,7 +144,9 @@ function arduinoToJS(src) {
 const MCU_API_NAMES = ['pinMode', 'digitalWrite', 'digitalRead', 'analogRead', 'analogWrite', 'millis', 'micros', 'Serial',
   'map', 'constrain', 'random', 'randomSeed', 'abs', 'min', 'max', 'pow', 'sqrt', 'sq', 'sin', 'cos', 'tan', 'round', 'floor', 'ceil',
   'HIGH', 'LOW', 'INPUT', 'OUTPUT', 'INPUT_PULLUP', 'LED_BUILTIN', 'A0', 'A1', 'PI', 'F', 'bitRead', 'bitWrite', 'bitSet', 'bitClear', 'bit',
-  'tone', 'noTone', '__delay', '__delayMicroseconds', 'print', 'lowByte', 'highByte'];
+  'tone', 'noTone', '__delay', '__delayMicroseconds', 'print', 'lowByte', 'highByte',
+  'DEC', 'HEX', 'BIN', 'OCT', 'attachInterrupt', 'detachInterrupt', 'digitalPinToInterrupt', 'interrupts', 'noInterrupts',
+  'RISING', 'FALLING', 'CHANGE', 'isDigit', 'isAlpha', 'pulseIn', 'shiftOut', 'MSBFIRST', 'LSBFIRST', 'A2', 'A3', 'A4', 'A5'];
 
 const mcuCompileCache = new Map();
 function compileArduino(code) {
@@ -173,6 +179,7 @@ class MCU extends El {
     this.gen = null; this.err = null; this.wake = 0; this.t0 = 0; this.ser = '';
     this.ic = new Array(16).fill(0);
     this.halted = false;
+    this.isr = []; this.isrOn = true;
   }
   G(i) { const m = this.mode[i]; return m === 'out' ? 1 / MCU_R_OUT : m === 'pu' ? 1 / MCU_R_PULLUP : 0; }
   Vset(i) { const m = this.mode[i]; return m === 'out' ? this.outV[i] : m === 'pu' ? 5 : 0; }
@@ -207,6 +214,7 @@ class MCU extends El {
   startStep(s) {
     if (this.err || this.halted) return;
     if (!this.gen) this.boot(s);
+    if (this.gen && this.isr.length && this.isrOn) this.runISR();
     if (!this.gen || s.t < this.wake - 1e-12) return;
     this._sim = s;
     try {
@@ -216,13 +224,31 @@ class MCU extends El {
       this.wake = s.t + d;
     } catch (e) { this.fail(e.message || String(e)); }
   }
+  runISR() {
+    for (const r of this.isr) {
+      const now = this.pinV(r.i) > 2.5, prev = r.last;
+      r.last = now;
+      const hit = r.mode === 3 ? (now && !prev) : r.mode === 2 ? (!now && prev) : r.mode === 1 ? now !== prev : !now;
+      if (!hit) continue;
+      try {
+        const it = r.fn();
+        if (it && typeof it.next === 'function') { let g = 0; while (!it.next().done && g++ < 100000); }
+      } catch (e) { this.fail('Interrupt: ' + (e.message || e)); return; }
+    }
+  }
   setMode(i, m) { if (this.mode[i] !== m) { this.mode[i] = m; if (El.sim) El.sim.matrixDirty = true; } }
   api(s) {
     const self = this;
     const idx = p => { const i = pinToIdx(p); if (i < 0) throw new Error('Pin ' + p + ' existiert nicht (verfügbar: 2–13, A0, A1)'); return i; };
     const T = () => (El.sim.t - self.t0);
     const out = txt => { self.ser += txt; let nl; while ((nl = self.ser.indexOf('\n')) >= 0) { mcuLog(self, self.ser.slice(0, nl)); self.ser = self.ser.slice(nl + 1); } };
-    const fmt = (v, d) => typeof v === 'number' && !Number.isInteger(v) ? v.toFixed(d === undefined ? 2 : d) : String(v);
+    const fmt = (v, d) => {
+      if (typeof v === 'boolean') return v ? '1' : '0';
+      if (typeof v !== 'number') return String(v);
+      if (Number.isInteger(v) && (d === 2 || d === 8 || d === 16)) return (v >>> 0).toString(d).toUpperCase();
+      if (Number.isInteger(v) && (d === undefined || d === 10)) return String(v);
+      return v.toFixed(d === undefined || d === 10 ? 2 : d);
+    };
     const Serial = {
       begin() { }, end() { }, available() { return 0; }, read() { return -1; }, flush() { },
       print(v, d) { out(fmt(v, d)); }, println(v, d) { out((v === undefined ? '' : fmt(v, d)) + '\n'); },
@@ -254,6 +280,14 @@ class MCU extends El {
       __delay: ms => Math.max(0, Number(ms) || 0) / 1000,
       __delayMicroseconds: us => Math.max(0, Number(us) || 0) / 1e6,
       print: v => out(String(v) + '\n'),
+      DEC: 10, HEX: 16, BIN: 2, OCT: 8, RISING: 3, FALLING: 2, CHANGE: 1, MSBFIRST: 1, LSBFIRST: 0,
+      A2: 16, A3: 17, A4: 18, A5: 19,
+      digitalPinToInterrupt: p => p,
+      attachInterrupt(p, fn, mode) { const i = idx(p); self.isr = self.isr.filter(x => x.i !== i); self.isr.push({ i, fn, mode, last: self.pinV(i) > 2.5 }); },
+      detachInterrupt(p) { const i = idx(p); self.isr = self.isr.filter(x => x.i !== i); },
+      interrupts() { self.isrOn = true; }, noInterrupts() { self.isrOn = false; },
+      isDigit: c => /[0-9]/.test(c), isAlpha: c => /[A-Za-z]/.test(c),
+      pulseIn() { return 0; }, shiftOut() { },
     };
     return MCU_API_NAMES.map(n => api[n]);
   }

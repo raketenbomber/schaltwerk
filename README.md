@@ -52,7 +52,7 @@ Es gibt keine Installation und keinen Build-Schritt. Nötig ist nur ein aktuelle
 | Aktion | Maus / Tastatur | Touch |
 |---|---|---|
 | Bauteil platzieren | In der Palette wählen und auf der Fläche aufziehen bzw. klicken | Wählen und aufziehen bzw. antippen |
-| Verbinden | Enden auf denselben Rasterpunkt legen | ebenso |
+| Verbinden | Enden auf denselben Rasterpunkt legen – oder auf einen Draht (wird dort automatisch geteilt) | ebenso |
 | Draht | Werkzeug „Draht“ oder <kbd>W</kbd> | „Draht“ |
 | Stift / Radierer | <kbd>P</kbd> / <kbd>X</kbd> | „Stift“, dann Farbe und Stärke wählen |
 | Auswählen / Verschieben | Klicken / Ziehen, Rahmen ziehen = Mehrfachauswahl | Antippen / Ziehen |
@@ -91,7 +91,7 @@ void loop() {
 }
 ```
 
-Unterstützt werden `pinMode`, `digitalWrite/Read`, `analogRead` (0…1023), `analogWrite` (PWM als Mittelwert), `delay`, `delayMicroseconds`, `millis`, `micros`, `Serial.print/println`, `map`, `constrain`, `random`, `bitRead/bitWrite`, eigene Funktionen, Arrays, `#define` sowie `if/for/while/switch`.
+Unterstützt werden `pinMode`, `attachInterrupt` (RISING/FALLING/CHANGE), `Serial.print(x, HEX)`, `digitalWrite/Read`, `analogRead` (0…1023), `analogWrite` (PWM als Mittelwert), `delay`, `delayMicroseconds`, `millis`, `micros`, `Serial.print/println`, `map`, `constrain`, `random`, `bitRead/bitWrite`, eigene Funktionen, Arrays, `#define` sowie `if/for/while/switch`.
 Nicht unterstützt werden Zeiger, `struct`/Klassen und Bibliotheken. Das Programm wird nach JavaScript übersetzt, deshalb ergibt `5/2` den Wert `2.5`.
 
 ## 🏭 SPS (Strukturierter Text)

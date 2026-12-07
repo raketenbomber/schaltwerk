@@ -201,8 +201,10 @@
     D.sel = false;
     // Anschlusspunkte
     if (sim.ptCount) {
+      const icKeys = new Set();
+      for (const e of sim.els) if ((e.type === 'mcu' || e.type === 'plc') && e._keys) e._keys.forEach(k => icKeys.add(k));
       for (const [k, n] of sim.ptCount) {
-        if (n === 2) continue;
+        if (n === 2 || (n === 1 && icKeys.has(k))) continue;
         const [x, y] = k.split(',').map(Number);
         if (n === 1) { ctx.fillStyle = D.bg; ctx.strokeStyle = D.postOpen; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.stroke(); }
         else { ctx.fillStyle = D.post; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, 7); ctx.fill(); }
@@ -323,6 +325,7 @@
   let changeVer = 0;
   function changed() {
     changeVer++;
+    for (let i = sim.els.length - 1; i >= 0; i--) { const e = sim.els[i]; if (e.isWire && e.x1 === e.x2 && e.y1 === e.y2 && !(drag && drag.k === 'end' && drag.el === e)) { sim.els.splice(i, 1); selection.delete(e); } }
     sim.needAnalyze = true; markDirty();
     try { syncProbes(); } catch (e) { }
     clearTimeout(saveTimer);
@@ -330,14 +333,58 @@
   }
   function restore(json) {
     const { els } = deserialize(json);
-    const oldSel = [...selection].map(e => sim.els.indexOf(e));
+    const chs = scope.chs.map(c => ({ i: sim.els.indexOf(c.el), q: c.q, ci: c.ci, type: c.el.type }));
     sim.els = els; selection.clear();
     sim.needAnalyze = true;
-    cleanScope();
+    scope.chs = [];
+    for (const c of chs) { const e = els[c.i]; if (e && e.type === c.type && !e.isProbe) scope.chs.push({ el: e, q: c.q, ci: c.ci, buf: new Float32Array(SC_LEN) }); }
+    scopeReset();
     changed(); showInfo();
   }
   function undo() { if (!undoStack.length) return toast('Nichts rückgängig zu machen'); redoStack.push(snapshot()); restore(undoStack.pop()); }
   function redo() { if (!redoStack.length) return; undoStack.push(snapshot()); restore(redoStack.pop()); }
+
+  // ---------- Verbindungshilfen ----------
+  // Liegt ein Anschluss mitten auf einem Draht, wird der Draht dort geteilt → echte Verbindung
+  function splitWiresAt(pts, exclude) {
+    let n = 0;
+    for (const [px, py] of pts) {
+      for (const w of sim.els.slice()) {
+        if (!w.isWire || (exclude && exclude.has(w))) continue;
+        if ((w.x1 === px && w.y1 === py) || (w.x2 === px && w.y2 === py)) continue;
+        const dx = w.x2 - w.x1, dy = w.y2 - w.y1;
+        if (dx * (py - w.y1) - dy * (px - w.x1) !== 0) continue;             // nicht kollinear
+        const t = ((px - w.x1) * dx + (py - w.y1) * dy) / (dx * dx + dy * dy);
+        if (!(t > 0 && t < 1)) continue;
+        const nw = new ELS.wire(px, py, w.x2, w.y2, {});
+        w.x2 = px; w.y2 = py;
+        sim.els.splice(sim.els.indexOf(w) + 1, 0, nw);
+        n++;
+      }
+    }
+    if (n) sim.needAnalyze = true;
+    return n;
+  }
+  function termPts(els) { const out = []; for (const e of els) for (const p of e.getPts()) out.push(p); return out; }
+  // Drahtenden, die an den verschobenen Bauteilen hängen (Gummiband)
+  function attachedWireEnds(sel) {
+    const keys = new Set(termPts(sel).map(p => p[0] + ',' + p[1]));
+    const ends = [];
+    for (const w of sim.els) {
+      if (!w.isWire || sel.has(w)) continue;
+      if (keys.has(w.x1 + ',' + w.y1)) ends.push([w, 1]);
+      if (keys.has(w.x2 + ',' + w.y2)) ends.push([w, 2]);
+    }
+    return ends;
+  }
+  // MCU/SPS/Relais in einer Schaltung mit Analog-Zeitschritt → auf Echtzeit umstellen
+  function ensureRealtimeFor(el) {
+    if (!['mcu', 'plc', 'coil', 'relay', 'contactor', 'timerrelay'].includes(el.type)) return;
+    if (circ.speed >= 0.3 && sim.dt >= 1e-4) return;
+    if (sim.els.some(e => e !== el && ['mcu', 'plc', 'coil', 'relay', 'contactor', 'timerrelay'].includes(e.type))) return;
+    sim.dt = 1e-3; circ.speed = 1; sim.needAnalyze = true;
+    toast('Zeitschritt 1 ms / Echtzeit eingestellt – passend für MCU, SPS und Relais (änderbar unter Simulation → Einstellungen)', 5000);
+  }
 
   // ---------- Bearbeitungsfunktionen ----------
   function addEl(e) {
@@ -389,7 +436,16 @@
       for (const e of els) { const b = e.bbox(); bx = Math.min(bx, b[0]); by = Math.min(by, b[1]); }
       dx = snap(at[0] - bx); dy = snap(at[1] - by);
     }
-    for (const e of els) { e.move(dx, dy); addEl(e); selection.add(e); }
+    const taken = new Set(sim.els.map(e => e.p.name).filter(Boolean)), remap = {};
+    for (const e of els) {
+      e.move(dx, dy);
+      const old = e.p.name;
+      if (old && taken.has(old) && e.constructor.namePrefix) { addEl(e); if (e.isCoil) remap[old] = e.p.name; }
+      else { if (e.type === 'probe') addEl(e); else sim.els.push(e); }
+      if (e.p.name) taken.add(e.p.name);
+      selection.add(e);
+    }
+    for (const e of els) if ((e.type === 'contactno' || e.type === 'contactnc') && remap[e.p.ref]) e.p.ref = remap[e.p.ref];
     clipboard = JSON.stringify(serialize(els, {}));
     changed(); showInfo();
   }
@@ -403,6 +459,7 @@
   cv.addEventListener('contextmenu', e => e.preventDefault());
   cv.addEventListener('pointerdown', e => {
     closeMenu();
+    if (window.innerWidth <= 820) $('#palette').classList.remove('open');
     $('#hoverBox').classList.add('hidden');
     try { cv.setPointerCapture(e.pointerId); } catch (er) { }
     const [sx, sy] = evPos(e);
@@ -520,9 +577,14 @@
             for (const c of els) { addEl(c); selection.add(c); }
             drag.copied = true; sim.needAnalyze = true;
           }
+          drag.ends = drag.copied ? [] : attachedWireEnds(selection);
         }
         const dx = snap(wx - drag.wx), dy = snap(wy - drag.wy), ddx = dx - drag.lx, ddy = dy - drag.ly;
-        if (ddx || ddy) { for (const el of selection) el.move(ddx, ddy); drag.lx = dx; drag.ly = dy; sim.needAnalyze = true; markDirty(); }
+        if (ddx || ddy) {
+          for (const el of selection) el.move(ddx, ddy);
+          for (const [w, k] of drag.ends || []) { if (k === 1) { w.x1 += ddx; w.y1 += ddy; } else { w.x2 += ddx; w.y2 += ddy; } }
+          drag.lx = dx; drag.ly = dy; sim.needAnalyze = true; markDirty();
+        }
         break;
       }
       case 'box': drag.x1 = wx; drag.y1 = wy; markDirty(); break;
@@ -557,13 +619,15 @@
         if (C.kind === 'fixed' || C.kind === 'text') el = makeEl(type, d.cx, d.cy, 0, 0, placeEntry.p);
         else el = makeEl(type, d.x, d.y, d.cx, d.cy, tool === 'wire' ? {} : placeEntry.p);
         addEl(el);
+        splitWiresAt(termPts([el]), new Set([el]));
+        ensureRealtimeFor(el);
         selection.clear(); selection.add(el);
         if (tool !== 'wire' && !e.shiftKey) setTool('select');
         changed(); showInfo(true);
         if (type === 'text') openEditor(el);
         break;
       }
-      case 'end': if (d.moved) pushUndo(d.snap); break;
+      case 'end': if (d.moved) { pushUndo(d.snap); splitWiresAt([d.end === 1 ? [d.el.x1, d.el.y1] : [d.el.x2, d.el.y2]], new Set([d.el])); changed(); } break;
       case 'el':
         if (!d.moved) {
           if (d.el.constructor.momentary) {
@@ -572,7 +636,7 @@
             if (held >= 200) el.release(); else setTimeout(() => { el.release(); markDirty(); }, 200 - held);
           }
           else if (d.el.click) { d.el.click(); sim.matrixDirty = true; changed(); }
-        } else if (d.lx || d.ly || d.copied) pushUndo(d.snap);
+        } else if (d.lx || d.ly || d.copied) { pushUndo(d.snap); splitWiresAt(termPts([...selection]), selection); changed(); }
         break;
       case 'box': {
         const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
@@ -656,7 +720,9 @@
     const now = performance.now();
     if (now - arrowT > 800) pushUndo();
     arrowT = now;
+    const ends = attachedWireEnds(selection);
     for (const el of selection) el.move(dx, dy);
+    for (const [w, k] of ends) { if (k === 1) { w.x1 += dx; w.y1 += dy; } else { w.x2 += dx; w.y2 += dy; } }
     changed();
   }
   function cycleSel(dir) {
@@ -914,7 +980,7 @@
   // ---------- Datenbox (Hover) & Messwerte ----------
   function fmtProp(p, v) {
     if (p.t === 'bool') return v ? 'ja' : 'nein';
-    if (p.t === 'sel') { const o = p.o.find(o => String(o[0]) === String(v)); return o ? o[1] : String(v); }
+    if (p.t === 'sel') { const o = p.o.find(o => String(o[0]) === String(v)); return esc(o ? String(o[1]).replace(/\s*\(.*\)$/, '') : String(v)); }
     if (p.t === 'range') return Math.round(v * 100) + ' %';
     if (p.t === 'color') return `<span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${esc(v)};vertical-align:-1px"></span> ${esc(v)}`;
     if (p.t === 'text') return esc(v || '—');
@@ -1144,17 +1210,26 @@
   }
 
   // ---------- Dialoge ----------
-  function openDlg({ title, body, buttons = [], wide = false, onOpen }) {
+  let dlgGuard = null, dlgWarnT = 0;
+  function openDlg({ title, body, buttons = [], wide = false, onOpen, guard = null }) {
+    dlgGuard = guard;
     const d = $('#dlg');
     d.className = 'dlg' + (wide ? ' wide' : '');
     d.innerHTML = `<header><h3>${esc(title)}</h3><button class="ibtn" data-x>✕</button></header><div class="body">${body}</div>` +
       (buttons.length ? `<footer>${buttons.map((b, i) => `<button class="btn ${b.pri ? 'pri' : ''}" data-b="${i}">${esc(b.label)}</button>`).join('')}</footer>` : '');
     $('#dlgWrap').classList.remove('hidden');
-    d.querySelector('[data-x]').onclick = closeDlg;
-    d.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { const r = buttons[+b.dataset.b].fn; if (!r || r() !== false) closeDlg(); });
+    d.querySelector('[data-x]').onclick = () => closeDlg();
+    d.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { const r = buttons[+b.dataset.b].fn; if (!r || r() !== false) closeDlg(true); });
     if (onOpen) onOpen(d);
   }
-  function closeDlg() { $('#dlgWrap').classList.add('hidden'); $('#dlg').innerHTML = ''; }
+  function closeDlg(force) {
+    if (!force && dlgGuard && !dlgGuard()) {
+      const now = performance.now();
+      if (now - dlgWarnT > 3000) { dlgWarnT = now; toast('Ungespeicherte Änderungen! Nochmal drücken zum Verwerfen – oder „Übernehmen“.', 3000); return; }
+    }
+    dlgGuard = null; dlgWarnT = 0;
+    $('#dlgWrap').classList.add('hidden'); $('#dlg').innerHTML = '';
+  }
   $('#dlgWrap').addEventListener('pointerdown', e => { if (e.target.id === 'dlgWrap') closeDlg(); });
 
   function toast(msg, ms = 2200) {
@@ -1188,7 +1263,7 @@
       else body += `<div class="field"><label for="${id}">${esc(p.l)}</label><div class="row"><input type="text" id="${id}" inputmode="decimal" value="${esc(fmtVal(v))}"><span class="unit">${esc(p.u || '')}</span></div></div>`;
     });
     if (!props.length) body = '<p>Keine Eigenschaften.</p>';
-    body += `<p class="ref" style="margin-top:4px">Zahlen mit SI-Vorsätzen: <code>4.7k</code>, <code>4k7</code>, <code>100n</code>, <code>2.2u</code>, <code>1M</code>, <code>10m</code></p>`;
+    if (props.some(p => !p.t)) body += `<p class="ref" style="margin-top:4px">Zahlen mit SI-Vorsätzen: <code>4.7k</code>, <code>4k7</code>, <code>100n</code>, <code>2.2u</code>, <code>1M</code>, <code>10m</code></p>`;
     const apply = () => {
       const snap = snapshot();
       const np = {};
@@ -1251,7 +1326,8 @@
     openDlg({
       title: (isPlc ? 'SPS-Programm (Strukturierter Text)' : 'MCU-Programm (Arduino-C)') + ' – ' + (el.p.name || ''),
       body, wide: true,
-      buttons: [{ label: 'Eigenschaften', fn: () => { setTimeout(() => openProps(el), 0); } }, { label: 'Prüfen', fn: () => { check(false); return false; } }, { label: 'Übernehmen', fn: () => { check(true); return false; } }, { label: 'OK', pri: true, fn: () => check(true) }],
+      guard: () => { const ta = $('#codeTA'); return !ta || ta.value === el.p.code; },
+      buttons: [{ label: 'Eigenschaften', fn: () => { if ($('#codeTA').value !== el.p.code) { toast('Erst „Übernehmen“ – sonst gehen die Änderungen verloren'); return false; } setTimeout(() => openProps(el), 0); } }, { label: 'Prüfen', fn: () => { check(false); return false; } }, { label: 'Übernehmen', fn: () => { check(true); return false; } }, { label: 'OK', pri: true, fn: () => check(true) }],
       onOpen: () => {
         const ta = $('#codeTA');
         ta.value = el.p.code;
@@ -1461,7 +1537,7 @@
     sim.dt = settings.dt || 5e-6;
     sim.integ = settings.integ || 'gear';
     circ.speed = settings.speed || 0.001;
-    selection.clear(); scope.chs = [];
+    selection.clear(); scope.chs = []; showNodes = false; nodeLabelCache = null;
     sim.reset(); clearConsole(); vrange = 5;
     changed(); showInfo(true);
     if (fit) fitView();
